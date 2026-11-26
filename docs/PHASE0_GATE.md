@@ -30,7 +30,7 @@ Legend: **Verified** = checked during the audit, with evidence.
 
 | Task | Status | Evidence |
 |---|---|---|
-| Design the maze: ≥ 25×25, 3 exits, loops, valid start cells | **Verified** | `levels/maze.json`: 51×51 (25×25 rooms), 3 exits, braid ratio 15.10 %, 1,199 start cells. 121 tests pass |
+| Design the maze: ≥ 25×25, 3 exits, loops, valid start cells | **Verified** | `levels/maze.json`: 35×35 cells (17×17 rooms), 3 exits, braid ratio 15.23 %, 10 start cells, each needing at least 10 turns and 5 junctions on every route to every exit. 164 tests pass |
 | Maze file format | **Verified** | Documented in `levels/README.md`; tunable settings in `config/game.yaml` |
 | `game/` FastAPI app with WebSocket endpoint and pytest | **Verified** | `/health`, `/ws`; tests cover connect, disconnect and abrupt drop on a real uvicorn |
 
