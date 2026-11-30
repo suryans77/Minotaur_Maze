@@ -24,7 +24,7 @@ def open_connections(client: TestClient) -> int:
 
 def test_module_exposes_an_app_for_uvicorn():
     paths = {route.path for route in module_app.routes}
-    assert {"/health", "/ws"} <= paths
+    assert {"/", "/health", "/ws"} <= paths
 
 
 def test_health(client):

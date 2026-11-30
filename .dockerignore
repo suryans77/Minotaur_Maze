@@ -1,0 +1,15 @@
+# Build context for game/Dockerfile and minotaur/Dockerfile is the repo root.
+# Allow-list: send only what images need, so .env, .git, the PDFs, ELK data and
+# local virtualenvs can never end up in an image layer (NFR-07).
+*
+!game/
+!minotaur/
+!levels/
+!config/
+
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/Dockerfile

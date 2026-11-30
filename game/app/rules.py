@@ -1,0 +1,163 @@
+"""One game's rules, tick by tick (FR-G-03 to FR-G-09, FR-G-11, FR-G-17).
+
+Offline and deterministic: no clock, no network, no AI. The game loop
+(Phase 2) calls ``Rules.step`` once per tick with the player's input and the
+Minotaur's chosen move; the Minotaur's decision itself comes from the
+minotaur service.
+
+Order within a tick:
+
+1. The Minotaur's move is checked (``IllegalMove`` if it breaks a rule).
+   Nothing changes if it is illegal.
+2. The player moves, one cell at a time along their path. Entering the
+   Minotaur's cell is a catch; entering the active exit is a win. Either ends
+   the game at that cell, and the Minotaur does not move.
+3. Otherwise the Minotaur moves. Landing on the player's cell is a catch.
+   A swap, where the two pass each other, is already a catch in step 2,
+   because the player entered the Minotaur's cell.
+4. Perception at the end of the tick: whether the player made noise (ran
+   and actually moved), whether the Minotaur heard it, and whether the two
+   see each other.
+
+Other exits are ordinary walkable cells for the player. The Minotaur can
+never enter a safe zone, so a player inside one cannot be caught.
+"""
+
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass, replace
+from enum import Enum
+
+from app.maze import Cell, Level
+from app.movement import WALK_SPEED, Direction, IllegalMove, PlayerInput, minotaur_destination, player_path
+from app.perception import hears, line_of_sight
+from app.settings import RuleSettings
+
+
+class GameOver(RuntimeError):
+    """``step`` was called on a game that has already ended."""
+
+
+class Outcome(Enum):
+    ONGOING = "ongoing"
+    ESCAPED = "escaped"  # Appendix B game_end.result
+    CAUGHT = "caught"
+
+
+@dataclass(frozen=True)
+class GameState:
+    tick: int
+    player: Cell
+    minotaur: Cell
+    active_exit: int  # exit id; known to the player, never sent to the Minotaur (FR-G-04)
+    start_cell: Cell
+    minotaur_idle_ticks: int = 0
+    outcome: Outcome = Outcome.ONGOING
+    catch_cell: Cell | None = None
+
+
+@dataclass(frozen=True)
+class TickReport:
+    player_path: tuple[Cell, ...]  # cells the player entered this tick, in order
+    noise_at: Cell | None  # where the player made noise, if they ran
+    minotaur_heard: bool
+    in_sight: bool  # the Minotaur and the player see each other
+    outcome: Outcome
+
+
+class Rules:
+    """The rules of one level under one set of settings."""
+
+    def __init__(self, level: Level, settings: RuleSettings) -> None:
+        self.level = level
+        self.settings = settings
+        self.maze = level.maze
+        self._exit_cells = {e.id: e.cell for e in self.maze.exits}
+
+    # --- game start -------------------------------------------------------------
+
+    def choose_active_exit(self, rng: random.Random) -> int:
+        """FR-G-03: one of the exits, uniformly at random."""
+        return rng.choice(sorted(self._exit_cells))
+
+    def choose_start_cell(self, rng: random.Random) -> Cell:
+        """FR-G-17: one of the level's start cells, uniformly at random."""
+        if not self.level.start_cells:
+            raise ValueError("the level has no start cells")
+        return rng.choice(self.level.start_cells)
+
+    def new_game(self, rng: random.Random, minotaur_start: Cell) -> GameState:
+        """A new game with a random active exit and start cell. Where the
+        Minotaur starts is the caller's choice; it must be a cell the
+        Minotaur may stand on, away from the player."""
+        active_exit = self.choose_active_exit(rng)
+        start = self.choose_start_cell(rng)
+        if not self.maze.is_walkable(minotaur_start) or minotaur_start in self.level.all_safe_cells:
+            raise ValueError(f"the Minotaur cannot start at {list(minotaur_start)}")
+        if minotaur_start == start:
+            raise ValueError("the Minotaur cannot start on the player's cell")
+        return GameState(
+            tick=0, player=start, minotaur=minotaur_start, active_exit=active_exit, start_cell=start
+        )
+
+    # --- one tick -----------------------------------------------------------------
+
+    def speed(self, running: bool) -> int:
+        return self.settings.run_speed if running else WALK_SPEED
+
+    def step(
+        self, state: GameState, player_input: PlayerInput, minotaur_move: Direction | None
+    ) -> tuple[GameState, TickReport]:
+        if state.outcome is not Outcome.ONGOING:
+            raise GameOver(f"the game has ended: {state.outcome.value}")
+
+        minotaur_to = minotaur_destination(
+            self.level, state.minotaur, minotaur_move, state.minotaur_idle_ticks, self.settings.max_idle_ticks
+        )
+
+        target_exit = self._exit_cells[state.active_exit]
+        planned = player_path(
+            self.maze, state.player, player_input.direction, self.speed(player_input.running)
+        )
+        entered: list[Cell] = []
+        outcome, catch_cell = Outcome.ONGOING, None
+        for cell in planned:
+            entered.append(cell)
+            if cell == state.minotaur:
+                outcome, catch_cell = Outcome.CAUGHT, cell
+                break
+            if cell == target_exit:
+                outcome = Outcome.ESCAPED
+                break
+        player = entered[-1] if entered else state.player
+
+        minotaur, idle = state.minotaur, state.minotaur_idle_ticks
+        if outcome is Outcome.ONGOING:
+            idle = idle + 1 if minotaur_to == state.minotaur else 0
+            minotaur = minotaur_to
+            if minotaur == player:
+                outcome, catch_cell = Outcome.CAUGHT, player
+
+        noise_at = player if player_input.running and entered else None
+        report = TickReport(
+            player_path=tuple(entered),
+            noise_at=noise_at,
+            minotaur_heard=noise_at is not None
+            and hears(self.maze, noise_at, minotaur, self.settings.hearing_radius),
+            in_sight=line_of_sight(self.maze, minotaur, player, self.settings.sight_range),
+            outcome=outcome,
+        )
+        new_state = replace(
+            state,
+            tick=state.tick + 1,
+            player=player,
+            minotaur=minotaur,
+            minotaur_idle_ticks=idle,
+            outcome=outcome,
+            catch_cell=catch_cell,
+        )
+        return new_state, report
+
+
+__all__ = ["GameOver", "GameState", "IllegalMove", "Outcome", "Rules", "TickReport"]

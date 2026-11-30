@@ -19,8 +19,9 @@ Logstash routes events into three daily index families:
 | `minotaur-ai-*` | `minotaur_decision`, `prediction_outcome`, `fallback` |
 | `minotaur-pipeline-*` | `model_trained`, `model_deployed`, `app_deployed` |
 
-`error` events and unknown event types go to the index of the service that emitted
-them (`minotaur` → ai; `trainer`/`pipeline` → pipeline; anything else → game).
+`error` and `http_request` events, and unknown event types, go to the index of the
+service that emitted them (`minotaur` → ai; `trainer`/`pipeline` → pipeline; anything
+else → game). `source`/`bot_style` checks apply only to game events (SRS Appendix B).
 Unknown types are tagged `_unknown_event_type`. Lines that are not JSON objects,
 or that lack `ts`, `event` or `service`, are dropped.
 

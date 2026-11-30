@@ -1,9 +1,29 @@
 # Game balance settings (SRS §3.2). The single source of truth for every
 # tunable value; baked into the game image at build time (FR-D-24).
 #
-# Only settings that code reads today are listed. The rest of SRS §3.2
-# (Minotaur speed, sight range, hearing radius, running speed) is added in
-# the phase that implements it.
+# Only settings that code reads today are listed. Minotaur speed (SRS §3.2)
+# is added in the phase that implements Minotaur movement beyond one cell
+# per tick.
+
+# Read by game/app/settings.py: the game rules (SRS §3, starting values from
+# §3.2). Tuned by the settings sweep (FR-M-20), never in code.
+loop:
+  # Game loop rate in ticks per second (FR-G-12). Timings given in seconds
+  # are converted to ticks with it.
+  tick_rate: 10
+player:
+  # Cells per tick while running (Shift held, FR-G-06). Walking is always 1.
+  run_speed: 2
+noise:
+  # Running is heard by the Minotaur within this many cells, measured as the
+  # shortest walkable path from the player (FR-G-07). Walking is silent.
+  hearing_radius: 6
+minotaur:
+  # How far the Minotaur sees along an unobstructed straight corridor
+  # (FR-G-08), in cells. null means the whole corridor.
+  sight_range: null
+  # Longest the Minotaur may stand still, in seconds (FR-G-09, anti-camping).
+  max_idle_seconds: 3
 
 # Read by game/app/maze.py. Safe zones and start cells are derived from these
 # values and levels/maze.json every time the level is loaded.

@@ -39,6 +39,7 @@ Requirement IDs are never renumbered. A requirement that was removed keeps its I
 | FR-M-23 | Feature extraction lives in one shared module imported by both `model/` and `minotaur/` | Train/serve feature skew is the most likely way to silently lose accuracy |
 | FR-D-23 | The app pipeline runs a 30-game fun check when `config/game.yaml` changes, and fails the build if the catch rate leaves the band | Lets the fun gate be demonstrated in two minutes without waiting for a training run |
 | FR-D-24 | `config/game.yaml` is baked into the image at build time, never mounted as a ConfigMap | Ties settings to the build number, so every log event's `build` field identifies exactly which game dynamics produced it |
+| Appendix B `http_request` | Services log one `http_request` event per request (health probes excluded); game-only common fields are required on game events only | Gives the Phase 1 placeholder real events to show in Kibana (CR-06, CR-12), and feeds the Platform dashboard's requests-per-pod and errors-by-service panels (Section 8.2) |
 
 ## 1. Introduction
 
@@ -434,7 +435,7 @@ Every service writes one JSON event per line to stdout. Filebeat ships them to L
 
 1. Services log structured JSON to stdout (schema in Appendix B).
 2. Filebeat, as a DaemonSet, collects container logs and adds Kubernetes metadata: pod name, deployment, namespace, image tag.
-3. Logstash parses the JSON, drops malformed lines, tags `source: human|bot` and `bot_style`, and routes events to the indices `minotaur-game-*`, `minotaur-ai-*` and `minotaur-pipeline-*`.
+3. Logstash parses the JSON, drops malformed lines, tags `source: human|bot` and `bot_style` on game events, and routes events to the indices `minotaur-game-*`, `minotaur-ai-*` and `minotaur-pipeline-*`.
 4. Elasticsearch keeps 30 days of data under an index lifecycle policy.
 5. Kibana dashboards are exported as saved objects into `elk/kibana/` in Git and imported by the `elk` Ansible role, so the dashboards are versioned too.
 
@@ -566,7 +567,14 @@ minotaur-maze/
 
 ### Appendix B — Log event schema
 
-Every event carries `ts`, `event`, `service`, `build`, `model_version`, `game_id`, `source` (`human` or `bot`) and, for bot games, `bot_style`. Event-specific fields:
+Common fields come in two groups:
+
+- **Every event** carries `ts`, `event`, `service`, `build` and `model_version`.
+- **Game events** — every event that belongs to one game: `game_start`, `step`, `minotaur_decision`, `prediction_outcome`, `fallback`, `game_end`, and an `error` raised inside a game — also carry `game_id`, `source` (`human` or `bot`) and, for bot games, `bot_style`.
+
+Events outside a game (`http_request`, `model_trained`, `model_deployed` / `app_deployed`, and an `error` outside a game) leave out `game_id`, `source` and `bot_style`; Logstash applies its `source` and `bot_style` checks to game events only. Pod, deployment, namespace and image identity come from the Kubernetes metadata Filebeat adds (Section 8.1 step 2), not from fields in the event.
+
+Event-specific fields:
 
 | Event | Service | Extra fields |
 |---|---|---|
@@ -579,6 +587,7 @@ Every event carries `ts`, `event`, `service`, `build`, `model_version`, `game_id
 | `model_trained` | trainer | `metrics`, `rows`, `data_window`, `gates` (pass or fail per gate, with measured values) |
 | `model_deployed` / `app_deployed` | pipeline | `image`, `commit`, `build` |
 | `error` | any | `message`, `stack` |
+| `http_request` | game, minotaur | `method`, `path`, `status`, `latency_ms`. Not written for health-check probes (`/health`) |
 
 Note that `prediction_outcome` carries `game_time_pct`. The quality gate (FR-M-10) is evaluated at 50% of game time, and accuracy is meaningless without knowing how far into a game a prediction was made — early predictions are near-random by design.
 
