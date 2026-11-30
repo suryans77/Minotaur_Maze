@@ -1,0 +1,23 @@
+# Catch-all route: any host, any path -> game. No hostname, so the page answers
+# on whatever address reaches the controller, including the WSL port-forward at
+# http://localhost:8081/ (ansible/roles/k8s_cluster). Session affinity and the
+# WebSocket timeouts (FR-D-11) arrive with the real game in Phase 2.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: minotaur-maze
+  namespace: minotaur
+  labels:
+    app.kubernetes.io/part-of: minotaur-maze
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: game
+                port:
+                  name: http

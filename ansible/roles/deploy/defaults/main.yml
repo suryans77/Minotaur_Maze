@@ -1,0 +1,21 @@
+# Inputs, both required (passed by the pipeline):
+#   build_number         Jenkins BUILD_NUMBER; the image tag, never `latest`
+#   dockerhub_namespace  Docker Hub account (group_vars/all/main.yml)
+# build_number deliberately has no default here.
+
+# Images: <dockerhub_namespace>/<service>:<build_number>. Each entry's
+# `placeholder` is the image name used in k8s/<service>.yaml.
+deploy_services:
+  - name: game
+    placeholder: minotaur-maze/game
+  - name: minotaur
+    placeholder: minotaur-maze/minotaur
+
+deploy_manifests_dir: "{{ repo_root }}/k8s"
+deploy_rollout_timeout: 180s
+
+# In the pipeline (user jenkins), refresh Jenkins's kubeconfig first with the
+# Phase 0 helper, as the existing connectivity job does; the API server port
+# changes whenever Minikube restarts.
+deploy_kubeconfig_sync: /usr/local/sbin/sync-minikube-kubeconfig
+deploy_sync_jenkins_kubeconfig: "{{ ansible_facts['user_id'] == 'jenkins' }}"

@@ -1,0 +1,27 @@
+# Provision the demo machine end to end (FR-D-08).
+#
+#   ansible-playbook -i ansible/inventory/hosts.yml ansible/site.yml -K
+#
+# -K asks for the sudo password: k8s_cluster installs a systemd unit and
+# refreshes the Jenkins kubeconfig. Everything else runs as you. Reuses what
+# Phase 0 installed (Docker Desktop, Minikube, Jenkins, ngrok) and installs
+# nothing new. Add -e build_number=<N> -e dockerhub_namespace=<name> to deploy
+# a build as well.
+#
+# Roles still to come: secrets, elk, jenkins (FR-D-07).
+- name: Prepare the host, Docker and the cluster
+  hosts: localhost
+  gather_facts: true
+  gather_subset: [min]
+  roles:
+    - common
+    - docker
+    - k8s_cluster
+
+- name: Deploy a build, when one is given
+  hosts: localhost
+  gather_facts: true
+  gather_subset: [min]
+  roles:
+    - role: deploy
+      when: build_number is defined

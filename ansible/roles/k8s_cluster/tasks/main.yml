@@ -1,0 +1,152 @@
+# Cluster plumbing that does not change per build. Each part has a tag, so it
+# can be run on its own (--tags filebeat):
+#
+#   minikube            Minikube is running with the required addons (verified; never recreated)
+#   jenkins_kubeconfig  Jenkins has a current kubeconfig (Phase 0 helper, reused)      [sudo]
+#   ingress_forward     The ingress port-forward runs under systemd on 127.0.0.1:8081  [sudo]
+#   filebeat            Filebeat runs as a DaemonSet
+#
+# Minikube and kubectl run as the user who owns the Minikube profile. Only the
+# parts marked [sudo] need root (become; run the playbook with -K).
+
+- name: Minikube and addons
+  tags: [minikube]
+  block:
+    - name: Read Minikube status
+      ansible.builtin.command:
+        argv: ["{{ minikube_bin }}", status, --output, json]
+      changed_when: false
+      failed_when: false
+      register: k8s_minikube_status
+
+    - name: Minikube is running
+      ansible.builtin.assert:
+        that:
+          - k8s_minikube_status.stdout | length > 0
+          - (k8s_minikube_status.stdout | from_json).Host == 'Running'
+          - (k8s_minikube_status.stdout | from_json).APIServer == 'Running'
+        fail_msg: >-
+          Minikube is not running ({{ k8s_minikube_status.stdout | default('no status', true) }}).
+          Start the existing cluster with `minikube start`; this role does not create one.
+        quiet: true
+
+    - name: Read Minikube addons
+      ansible.builtin.command:
+        argv: ["{{ minikube_bin }}", addons, list, --output, json]
+      changed_when: false
+      register: k8s_addons
+
+    - name: Enable missing addons
+      ansible.builtin.command:
+        argv: ["{{ minikube_bin }}", addons, enable, "{{ item }}"]
+      loop: "{{ k8s_cluster_required_addons }}"
+      when: (k8s_addons.stdout | from_json)[item].Status != 'enabled'
+      changed_when: true
+
+    - name: Wait for the ingress controller
+      ansible.builtin.command:
+        argv:
+          - "{{ kubectl_bin }}"
+          - --namespace
+          - "{{ ingress_forward_namespace }}"
+          - rollout
+          - status
+          - deployment/{{ ingress_forward_service }}
+          - --timeout=180s
+      changed_when: false
+
+- name: Jenkins kubeconfig
+  tags: [jenkins_kubeconfig]
+  when: k8s_cluster_sync_jenkins_kubeconfig | bool
+  block:
+    - name: Find the Phase 0 kubeconfig sync helper
+      ansible.builtin.stat:
+        path: "{{ k8s_cluster_kubeconfig_sync }}"
+      register: k8s_sync_helper
+
+    - name: The helper exists
+      ansible.builtin.assert:
+        that: k8s_sync_helper.stat.exists and k8s_sync_helper.stat.executable
+        fail_msg: "{{ k8s_cluster_kubeconfig_sync }} is missing; it was installed in Phase 0."
+        quiet: true
+
+    # The helper rewrites /var/lib/jenkins/.kube/config from the Minikube
+    # kubeconfig and checks Jenkins can reach the API server with it. It runs
+    # every time because the API server port changes whenever Minikube restarts.
+    - name: Run the helper
+      become: true
+      ansible.builtin.command:
+        argv: ["{{ k8s_cluster_kubeconfig_sync }}"]
+      changed_when: false
+
+- name: Ingress port-forward
+  tags: [ingress_forward]
+  block:
+    - name: Install the ingress port-forward unit
+      become: true
+      ansible.builtin.template:
+        src: ingress-forward.service.j2
+        dest: /etc/systemd/system/{{ ingress_forward_unit }}.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart ingress forward
+
+    - name: Enable and start the ingress port-forward
+      become: true
+      ansible.builtin.systemd_service:
+        name: "{{ ingress_forward_unit }}"
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Apply a changed unit before checking the port
+      ansible.builtin.meta: flush_handlers
+
+    - name: Wait for the forward to listen
+      ansible.builtin.wait_for:
+        host: "{{ ingress_forward_address }}"
+        port: "{{ ingress_forward_port }}"
+        timeout: 60
+
+    # 404 is the controller's answer before the app is deployed (no Ingress
+    # yet); it still proves the forward reaches the controller.
+    - name: The ingress controller answers through the forward
+      ansible.builtin.uri:
+        url: http://{{ ingress_forward_address }}:{{ ingress_forward_port }}/
+        status_code: [200, 404, 503]
+        timeout: 10
+      register: k8s_forward_check
+      retries: 6
+      delay: 5
+      until: k8s_forward_check is succeeded
+
+- name: Filebeat
+  tags: [filebeat]
+  block:
+    - name: Apply the Filebeat DaemonSet
+      ansible.builtin.command:
+        argv: ["{{ kubectl_bin }}", apply, --filename, "{{ filebeat_manifest }}"]
+      register: k8s_filebeat_apply
+      changed_when: k8s_filebeat_apply.stdout is search('(created|configured)')
+
+    # The config is mounted with subPath and Filebeat does not reload it, so a
+    # changed ConfigMap needs new pods. The registry on the node keeps their
+    # read positions, so nothing is lost or shipped twice.
+    - name: Restart Filebeat when its config changed
+      ansible.builtin.command:
+        argv: ["{{ kubectl_bin }}", --namespace, kube-system, rollout, restart, daemonset/filebeat]
+      when: k8s_filebeat_apply.stdout is search('configmap/filebeat-config configured')
+      changed_when: true
+
+    - name: Wait for Filebeat
+      ansible.builtin.command:
+        argv:
+          - "{{ kubectl_bin }}"
+          - --namespace
+          - kube-system
+          - rollout
+          - status
+          - daemonset/filebeat
+          - --timeout={{ filebeat_rollout_timeout }}
+      changed_when: false

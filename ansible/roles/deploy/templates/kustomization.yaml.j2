@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# Build {{ build_number }}: k8s/ with every image pinned to this build's tag.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - {{ deploy_manifests_dir | relpath(deploy_overlay.path) }}
+images:
+{% for service in deploy_services %}
+  - name: {{ service.placeholder }}
+    newName: {{ dockerhub_namespace }}/{{ service.name }}
+    newTag: "{{ build_number }}"
+{% endfor %}

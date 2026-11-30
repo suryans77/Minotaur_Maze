@@ -94,8 +94,49 @@ docker stats --no-stream minotaur-elasticsearch minotaur-logstash minotaur-kiban
 ## 4. Open Kibana
 
 Open http://localhost:5601 and log in as user `elastic` with `ELASTIC_PASSWORD`
-from `.env`. Events show up in Discover once you create a data view for
-`minotaur-*`. Dashboards come in a later phase (SRS §8.2).
+from `.env`. Dashboards come in a later phase (SRS §8.2).
+
+### Saved objects
+
+Kibana saved objects live in Git under `elk/kibana/` (SRS §8.1 step 5). Import
+them, or update them after a change, with:
+
+```bash
+elk/kibana/import.sh     # reads ELASTIC_PASSWORD from the environment or .env
+```
+
+| Object | Id | What it is |
+|---|---|---|
+| Data view `minotaur-*` | `minotaur-all` | Every event index, timed on `@timestamp` |
+| Saved search *Minotaur Maze: HTTP requests* | `minotaur-http-requests` | `http_request` events with service, method, path, status, latency, build, pod and image |
+
+Open Discover → *Open* → *Minotaur Maze: HTTP requests*. The import overwrites
+objects with the same id, so it is safe to re-run. To change an object, edit it
+in Kibana, export it (Stack Management → Saved objects → Export, without
+related objects), drop the `created_at`, `updated_at` and `version` fields, and
+replace its line in `elk/kibana/discover.ndjson`.
+
+### Filebeat
+
+Filebeat 8.19.26 runs in the cluster as a DaemonSet (`k8s/filebeat.yaml`,
+applied by `ansible/roles/k8s_cluster`). It reads container stdout from the
+`minotaur` namespace only, adds Kubernetes metadata (pod, namespace, node name,
+deployment, image with its build tag), and ships the raw line to
+`host.docker.internal:5044`. Filebeat does not parse events; this pipeline
+does. Measured on this machine: a request to the game shows up in
+Elasticsearch 14–18 s later.
+
+Logstash does not reload its pipeline automatically
+(`elk/logstash/config/logstash.yml`). After changing
+`elk/logstash/pipeline/logstash.conf`:
+
+```bash
+docker restart minotaur-logstash
+```
+
+If Docker Desktop itself restarts, Logstash can fail to start with a
+"not a directory" mount error on `logstash.yml`. Running
+`docker compose -f docker-compose.elk.yml up -d` brings it back.
 
 ### Reaching Logstash and Elasticsearch from Minikube
 
@@ -116,19 +157,15 @@ the candidate addresses for pods are:
 | Filebeat → Logstash | `host.docker.internal:5044` |
 | Trainer → Elasticsearch | `http://host.docker.internal:9200` (authenticated) |
 
-> **Unverified from inside Kubernetes.** This path has been tested only from a
-> plain container attached to the `minikube` Docker network, not from a pod.
-> Pods additionally depend on CoreDNS resolving `host.docker.internal` and on
-> the node forwarding pod traffic. Verify it from a real pod before relying on
-> it (requires Logstash running):
->
-> ```bash
-> kubectl run elk-nettest --rm -it --restart=Never --image=busybox:1.36 -- \
->   sh -c 'nslookup host.docker.internal; nc -zv -w 3 host.docker.internal 5044'
-> ```
->
-> If the name does not resolve inside the pod but the IP connects, address the
-> host by IP from Kubernetes instead of by name.
+**Verified from inside Kubernetes** (Phase 1): CoreDNS resolves
+`host.docker.internal` in pods, and the Filebeat DaemonSet delivers events
+through it to Logstash. To re-check the path from a pod (requires Logstash
+running):
+
+```bash
+kubectl run elk-nettest --rm -it --restart=Never --image=busybox:1.36 -- \
+  sh -c 'nslookup host.docker.internal; nc -zv -w 3 host.docker.internal 5044'
+```
 
 Approaches that do **not** work here:
 

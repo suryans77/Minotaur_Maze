@@ -1,0 +1,15 @@
+# The application, applied on every deploy by ansible/roles/deploy.
+#
+# The deploy role does not apply this directory directly. It writes a small
+# overlay that points here and sets both images to
+# <dockerhub_namespace>/<service>:<build>, then runs `kubectl apply -k` on it.
+#
+# Filebeat (filebeat.yaml) is cluster plumbing, not part of a build, so it is
+# applied by ansible/roles/k8s_cluster instead.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - game.yaml
+  - minotaur.yaml
+  - ingress.yaml

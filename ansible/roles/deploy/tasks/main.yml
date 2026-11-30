@@ -1,0 +1,96 @@
+# Deploy one build: apply k8s/ with both images pinned to the build-number
+# tag, then wait until both Deployments have rolled out. A new tag changes the
+# pod template, so Kubernetes always rolls out (Build Plan, Phase 1 risks).
+
+- name: Check the inputs
+  ansible.builtin.assert:
+    that:
+      - (build_number | default('') | string) is match('^[0-9]+$')
+      - dockerhub_namespace | default('') is match('^[a-z0-9]+([._-][a-z0-9]+)*$')
+    fail_msg: >-
+      Need -e build_number=<Jenkins build number> (digits only, got
+      '{{ build_number | default('') }}') and -e dockerhub_namespace=<Docker Hub account>
+      (got '{{ dockerhub_namespace | default('') }}'). Tags are never `latest`.
+    quiet: true
+
+- name: Refresh the Jenkins kubeconfig
+  ansible.builtin.command:
+    argv: [sudo, -n, "{{ deploy_kubeconfig_sync }}"]
+  changed_when: false
+  when: deploy_sync_jenkins_kubeconfig | bool
+
+- name: Render and apply this build
+  block:
+    - name: Create a working directory for the overlay
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: minotaur-deploy-
+      register: deploy_overlay
+      changed_when: false  # scratch space; only the apply below changes anything
+
+    - name: Write the overlay that pins the image tags
+      ansible.builtin.template:
+        src: kustomization.yaml.j2
+        dest: "{{ deploy_overlay.path }}/kustomization.yaml"
+        mode: "0644"
+      changed_when: false
+
+    - name: Apply the manifests
+      ansible.builtin.command:
+        argv: ["{{ kubectl_bin }}", apply, --kustomize, "{{ deploy_overlay.path }}"]
+      register: deploy_apply
+      changed_when: deploy_apply.stdout is search('(created|configured)')
+
+    - name: Show what changed
+      ansible.builtin.debug:
+        var: deploy_apply.stdout_lines
+  always:
+    - name: Remove the overlay
+      ansible.builtin.file:
+        path: "{{ deploy_overlay.path }}"
+        state: absent
+      when: deploy_overlay.path is defined
+      changed_when: false
+
+- name: Wait for each rollout
+  ansible.builtin.command:
+    argv:
+      - "{{ kubectl_bin }}"
+      - --namespace
+      - "{{ app_namespace }}"
+      - rollout
+      - status
+      - deployment/{{ item.name }}
+      - --timeout={{ deploy_rollout_timeout }}
+  loop: "{{ deploy_services }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: false
+
+- name: Read the running images
+  ansible.builtin.command:
+    argv:
+      - "{{ kubectl_bin }}"
+      - --namespace
+      - "{{ app_namespace }}"
+      - get
+      - deployment/{{ item.name }}
+      - --output
+      - jsonpath={.spec.template.spec.containers[0].image}
+  loop: "{{ deploy_services }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: false
+  register: deploy_images
+
+- name: Every Deployment runs this build
+  vars:
+    deploy_expected: >-
+      {{ deploy_services | map(attribute='name')
+         | map('regex_replace', '^', dockerhub_namespace ~ '/')
+         | map('regex_replace', '$', ':' ~ build_number) | list }}
+    deploy_running: "{{ deploy_images.results | map(attribute='stdout') | list }}"
+  ansible.builtin.assert:
+    that: deploy_running == deploy_expected
+    fail_msg: "Running {{ deploy_running | join(', ') }}; expected {{ deploy_expected | join(', ') }}"
+    success_msg: "Running {{ deploy_running | join(', ') }}"

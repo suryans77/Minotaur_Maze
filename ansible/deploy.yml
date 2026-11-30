@@ -1,0 +1,13 @@
+# Deploy one build to the cluster; runs only the deploy role (FR-D-08).
+# Called by the Jenkins pipeline after the images are pushed:
+#
+#   ansible-playbook -i ansible/inventory/hosts.yml ansible/deploy.yml \
+#     -e build_number=<N> -e dockerhub_namespace=<name>
+#
+# Needs no sudo password.
+- name: Deploy game and minotaur
+  hosts: localhost
+  gather_facts: true
+  gather_subset: [min]
+  roles:
+    - deploy

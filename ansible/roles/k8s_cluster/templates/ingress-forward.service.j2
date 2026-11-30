@@ -1,0 +1,25 @@
+# {{ ansible_managed }}
+# /etc/systemd/system/{{ ingress_forward_unit }}.service
+#
+# Minotaur Maze in a browser: http://localhost:{{ ingress_forward_port }}/
+# forwards to the NGINX Ingress controller, which routes to the game Service.
+# Port 8080 belongs to Jenkins and the ngrok webhook tunnel; do not reuse it.
+[Unit]
+Description=Minotaur Maze ingress: {{ ingress_forward_address }}:{{ ingress_forward_port }} -> {{ ingress_forward_namespace }}/{{ ingress_forward_service }}:{{ ingress_forward_service_port }}
+Wants=network-online.target
+After=network-online.target
+# Never give up retrying: at boot the cluster may come up long after this unit.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User={{ ingress_forward_user }}
+Environment=KUBECONFIG={{ ingress_forward_kubeconfig }}
+ExecStart={{ kubectl_bin }} --namespace {{ ingress_forward_namespace }} port-forward --address {{ ingress_forward_address }} service/{{ ingress_forward_service }} {{ ingress_forward_port }}:{{ ingress_forward_service_port }}
+# kubectl exits when the controller pod goes away or the API server restarts;
+# systemd starts it again, re-reading the kubeconfig each time.
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

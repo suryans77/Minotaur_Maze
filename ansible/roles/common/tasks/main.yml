@@ -1,0 +1,30 @@
+# Minimal host preparation. Read-only checks: nothing is installed or changed,
+# so the role is idempotent and safe to run on the working Phase 0 machine.
+
+- name: The host is Linux running systemd (WSL with systemd enabled)
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['system'] == 'Linux'
+      - ansible_facts['service_mgr'] == 'systemd'
+    fail_msg: >-
+      Expected Linux with systemd as PID 1, found {{ ansible_facts['system'] }} with
+      {{ ansible_facts['service_mgr'] }}. In WSL, set [boot] systemd=true in /etc/wsl.conf.
+    quiet: true
+
+- name: Required commands are on the PATH
+  ansible.builtin.shell: command -v {{ item | quote }}
+  loop: "{{ common_required_commands }}"
+  changed_when: false
+  register: common_commands
+  failed_when: common_commands.rc != 0
+
+- name: The repository has the Kubernetes manifests
+  ansible.builtin.stat:
+    path: "{{ repo_root }}/k8s/kustomization.yaml"
+  register: common_manifests
+
+- name: Fail if the manifests are missing
+  ansible.builtin.assert:
+    that: common_manifests.stat.exists
+    fail_msg: "{{ repo_root }}/k8s/kustomization.yaml not found; run from a full checkout."
+    quiet: true

@@ -1,0 +1,33 @@
+# Verify the Docker engine is reachable by the user running the playbook
+# (you, or jenkins in the pipeline). Reuses Docker Desktop; installs nothing.
+
+- name: Ask the Docker engine for its version and OS
+  ansible.builtin.command:
+    argv:
+      - docker
+      - info
+      - --format
+      - "{{ '{{' }}.ServerVersion{{ '}}' }}|{{ '{{' }}.OperatingSystem{{ '}}' }}"
+  changed_when: false
+  failed_when: false
+  register: docker_info
+
+- name: The Docker engine answers
+  ansible.builtin.assert:
+    that: docker_info.rc == 0
+    fail_msg: >-
+      Cannot reach the Docker engine as {{ ansible_facts['user_id'] }}: {{ docker_info.stderr | trim }}.
+      Start Docker Desktop, check its WSL integration for this distro, and check the user is in
+      the docker group. This role does not install Docker.
+    quiet: true
+
+- name: The engine is Docker Desktop
+  ansible.builtin.assert:
+    that: "'Docker Desktop' in docker_info.stdout"
+    fail_msg: "Expected Docker Desktop's engine, found: {{ docker_info.stdout }}"
+    quiet: true
+  when: docker_expect_desktop | bool
+
+- name: Show the engine
+  ansible.builtin.debug:
+    msg: "Docker {{ docker_info.stdout.split('|')[0] }} on {{ docker_info.stdout.split('|')[1] }}"

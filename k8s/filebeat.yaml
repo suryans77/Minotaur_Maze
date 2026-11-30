@@ -1,0 +1,185 @@
+# Filebeat 8.19.26 DaemonSet (FR-D-15, SRS §8.1 steps 1-2).
+#
+#   pods in namespace `minotaur` --stdout--> /var/log/containers/*.log
+#     --> Filebeat (+ Kubernetes metadata) --beats--> Logstash on the host
+#
+# * Collects container stdout from the `minotaur` namespace only. Services
+#   write one Appendix B JSON event per line to stdout; Filebeat ships each
+#   line unparsed in `message`, and Logstash (elk/logstash/pipeline) parses,
+#   checks and routes it. Filebeat does no parsing of its own.
+# * Adds Kubernetes metadata (pod, namespace, node, deployment, container
+#   image with its build tag), which is where pod identity comes from
+#   (SRS Appendix B).
+# * Ships to the existing Logstash container through Docker Desktop's
+#   host.docker.internal, which reaches Logstash's 127.0.0.1:5044 binding
+#   (elk/README.md). Nothing about the ELK stack changes.
+#
+# Runs in kube-system, so Filebeat's own logs are never collected. Runs as
+# root because the node's log files are readable by root only; the log
+# mounts are read-only. Applied by ansible/roles/k8s_cluster, not per build.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: filebeat
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: filebeat
+    app.kubernetes.io/part-of: minotaur-maze
+---
+# Read-only access for the metadata lookups: pods and namespaces for the
+# pod fields, nodes for the node fields, replicasets for the deployment name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: filebeat
+  labels:
+    app.kubernetes.io/name: filebeat
+    app.kubernetes.io/part-of: minotaur-maze
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces", "pods", "nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: filebeat
+  labels:
+    app.kubernetes.io/name: filebeat
+    app.kubernetes.io/part-of: minotaur-maze
+subjects:
+  - kind: ServiceAccount
+    name: filebeat
+    namespace: kube-system
+roleRef:
+  kind: ClusterRole
+  name: filebeat
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: filebeat-config
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: filebeat
+    app.kubernetes.io/part-of: minotaur-maze
+data:
+  filebeat.yml: |-
+    filebeat.inputs:
+      - type: filestream
+        id: minotaur-namespace-containers
+        # Container log files are named <pod>_<namespace>_<container>-<id>.log.
+        # Pod names cannot contain "_", so this matches the minotaur namespace only.
+        paths:
+          - /var/log/containers/*_minotaur_*.log
+        prospector.scanner.symlinks: true
+        # Check for new files every 2 s, so a new pod's first events are
+        # picked up quickly (Phase 1 gate: in Kibana within a minute).
+        prospector.scanner.check_interval: 2s
+        parsers:
+          # Unwrap the CRI log format; events are written to stdout only.
+          - container:
+              stream: stdout
+        processors:
+          - add_kubernetes_metadata:
+              host: ${NODE_NAME}
+              namespace: minotaur
+              matchers:
+                - logs_path:
+                    logs_path: /var/log/containers/
+              add_resource_metadata:
+                deployment: true
+                # The node's labels add about 1 KB to every event and say
+                # nothing on a one-node cluster; kubernetes.node.name stays.
+                node:
+                  enabled: false
+
+    # Filebeat's own bookkeeping fields; nothing downstream uses them.
+    processors:
+      - drop_fields:
+          fields: ["agent.ephemeral_id", "agent.id", "ecs", "log.offset"]
+          ignore_missing: true
+
+    output.logstash:
+      hosts: ["host.docker.internal:5044"]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: filebeat
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: filebeat
+    app.kubernetes.io/part-of: minotaur-maze
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: filebeat
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: filebeat
+        app.kubernetes.io/part-of: minotaur-maze
+    spec:
+      serviceAccountName: filebeat
+      terminationGracePeriodSeconds: 30
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: filebeat
+          image: docker.elastic.co/beats/filebeat:8.19.26
+          imagePullPolicy: IfNotPresent
+          args: ["-c", "/etc/filebeat.yml", "-e"]
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+          resources:
+            requests:
+              cpu: 50m
+              memory: 100Mi
+            limits:
+              cpu: 200m
+              memory: 200Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/filebeat.yml
+              subPath: filebeat.yml
+              readOnly: true
+            - name: data
+              mountPath: /usr/share/filebeat/data
+            - name: varlogcontainers
+              mountPath: /var/log/containers
+              readOnly: true
+            - name: varlogpods
+              mountPath: /var/log/pods
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: filebeat-config
+            defaultMode: 0640
+        # The registry of read positions survives pod restarts, so lines are
+        # neither lost nor shipped twice.
+        - name: data
+          hostPath:
+            path: /var/lib/filebeat-data
+            type: DirectoryOrCreate
+        - name: varlogcontainers
+          hostPath:
+            path: /var/log/containers
+        - name: varlogpods
+          hostPath:
+            path: /var/log/pods

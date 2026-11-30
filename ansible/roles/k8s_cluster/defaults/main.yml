@@ -1,0 +1,26 @@
+# Minikube addons the stack needs (Build Plan Phase 0). Enabled if missing.
+k8s_cluster_required_addons:
+  - ingress
+  - metrics-server
+
+# Phase 0 helper that copies the Minikube kubeconfig to Jenkins after the API
+# server port changes (Minikube restart). Reused as is; the jenkins user may
+# run it through sudo without a password.
+k8s_cluster_kubeconfig_sync: /usr/local/sbin/sync-minikube-kubeconfig
+k8s_cluster_sync_jenkins_kubeconfig: true
+
+# Ingress access from WSL and Windows: a kubectl port-forward run by systemd.
+# 8080 is Jenkins (and the ngrok webhook target), so the app uses 8081.
+ingress_forward_unit: minotaur-ingress-forward
+ingress_forward_address: 127.0.0.1
+ingress_forward_port: 8081
+ingress_forward_namespace: ingress-nginx
+ingress_forward_service: ingress-nginx-controller
+ingress_forward_service_port: 80
+# Runs as the user who owns the Minikube profile, with that user's kubeconfig,
+# which `minikube start` keeps current.
+ingress_forward_user: "{{ ansible_facts['user_id'] }}"
+ingress_forward_kubeconfig: "{{ ansible_facts['user_dir'] }}/.kube/config"
+
+filebeat_manifest: "{{ repo_root }}/k8s/filebeat.yaml"
+filebeat_rollout_timeout: 180s

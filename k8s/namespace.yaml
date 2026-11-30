@@ -1,0 +1,8 @@
+# Every Minotaur Maze workload runs in this namespace. Filebeat collects
+# container logs from this namespace only (k8s/filebeat.yaml).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: minotaur
+  labels:
+    app.kubernetes.io/part-of: minotaur-maze

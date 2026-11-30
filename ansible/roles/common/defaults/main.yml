@@ -1,0 +1,8 @@
+# Commands the later roles and the pipeline rely on. Checked, never installed:
+# Phase 0 put them in place.
+common_required_commands:
+  - git
+  - curl
+  - docker
+  - "{{ kubectl_bin }}"
+  - "{{ minikube_bin }}"

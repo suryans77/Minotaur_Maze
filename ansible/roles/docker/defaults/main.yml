@@ -1,0 +1,3 @@
+# The engine is Docker Desktop's, shared with WSL through WSL integration.
+# This role only checks it; it never installs a second engine.
+docker_expect_desktop: true

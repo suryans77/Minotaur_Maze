@@ -1,0 +1,17 @@
+# Shared, non-secret settings. Secrets go in the vault file next to this one
+# (group_vars/all/vault.yml, FR-D-20), which arrives with the secrets role.
+
+# The repository checkout these playbooks belong to (the Jenkins workspace in
+# the pipeline). Manifests are read from <repo_root>/k8s.
+repo_root: "{{ playbook_dir | dirname }}"
+
+kubectl_bin: /usr/local/bin/kubectl
+minikube_bin: /usr/local/bin/minikube
+
+# Kubernetes namespace of every Minotaur Maze workload (k8s/namespace.yaml).
+app_namespace: minotaur
+
+# Docker Hub account that holds the game and minotaur repositories. Not known
+# yet: pass it with -e dockerhub_namespace=<name> (the Jenkinsfile will) or set
+# it here once confirmed. The deploy role refuses to run while it is empty.
+dockerhub_namespace: ""

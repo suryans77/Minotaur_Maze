@@ -1,0 +1,95 @@
+# game: the FastAPI game server (Phase 1: the placeholder page).
+#
+# The image below is a placeholder that is never pulled. The deploy role
+# (ansible/roles/deploy) replaces it with <dockerhub_namespace>/game:<build>
+# through a Kustomize overlay, so every build changes the pod template and
+# Kubernetes rolls out the new image. There is no `latest` tag anywhere.
+#
+# One replica for now: the whole stack shares a 16 GB machine (SRS §7.1).
+# FR-D-10 asks for at least 2; that comes with the Phase 4 scaling work, as
+# do the preStop drain and the 60 s grace period (FR-D-18).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: game
+  namespace: minotaur
+  labels:
+    app.kubernetes.io/name: game
+    app.kubernetes.io/part-of: minotaur-maze
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: game
+  strategy:
+    # FR-D-16: never fewer ready pods than desired during a rollout.
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: game
+        app.kubernetes.io/part-of: minotaur-maze
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: game
+          image: minotaur-maze/game:set-by-deploy
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          # FR-D-17: no traffic until the app answers.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: game
+  namespace: minotaur
+  labels:
+    app.kubernetes.io/name: game
+    app.kubernetes.io/part-of: minotaur-maze
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: game
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
