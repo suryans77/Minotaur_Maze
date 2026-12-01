@@ -14,7 +14,7 @@ from html import escape
 
 from app.buildinfo import BuildInfo
 
-PLACEHOLDER_TEXT = "Minotaur Maze is under construction."
+PLACEHOLDER_TEXT = "Minotaur Maze is under construction — deployed by Jenkins."
 
 
 def render_page(info: BuildInfo, text: str = PLACEHOLDER_TEXT) -> str:
