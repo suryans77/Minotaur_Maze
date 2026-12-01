@@ -20,6 +20,13 @@ ansible-playbook -i ansible/inventory/hosts.yml ansible/deploy.yml \
 Always pass `-i ansible/inventory/hosts.yml`. Jenkins sets `ANSIBLE_CONFIG` to
 its own `ansible.cfg`, so these playbooks do not depend on any `ansible.cfg`.
 
+The inventory sets `ansible_become_exe: sudo.ws`. On Ubuntu 25.10 and later,
+`sudo` is sudo-rs, which rewrites the `-p` prompt Ansible waits for (it prints
+`[sudo: <prompt>] Password:`), so every `become` task fails with "Timed out
+waiting for become success or become password prompt". `sudo.ws` is Ubuntu's
+classic sudo (package `sudo`) and prints the prompt unchanged. The system-wide
+`sudo` is left as sudo-rs.
+
 ## Roles
 
 | Role | Does | Changes anything? |
