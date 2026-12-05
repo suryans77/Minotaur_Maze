@@ -35,9 +35,9 @@ from urllib.parse import urlsplit
 
 VIEWER_DIR = Path(__file__).resolve().parent
 REPO = VIEWER_DIR.parents[1]
-sys.path.insert(0, str(REPO / "game"))
+sys.path.insert(0, str(REPO / "mazecore"))
 
-from app.maze import (  # noqa: E402  (needs the path above)
+from mazecore.maze import (  # noqa: E402  (needs the path above)
     DEFAULT_CONFIG_PATH,
     DEFAULT_MAZE_PATH,
     LevelValidationError,

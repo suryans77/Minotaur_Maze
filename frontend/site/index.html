@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Minotaur Maze</title>
+    <link rel="stylesheet" href="style.css?v=__BUILD__" />
+  </head>
+  <body>
+    <header>
+      <h1>Minotaur Maze</h1>
+      <!-- Version labels (FR-G-14). The pipeline's smoke test reads id="build". -->
+      <p class="versions">
+        build <code id="build">__BUILD__</code> · Minotaur <code id="model">rule-based</code>
+      </p>
+    </header>
+
+    <main>
+      <section id="start-view">
+        <p>Find the gold exit before the Minotaur finds you. You see the whole maze; the Minotaur sees you
+          only along a straight corridor, and hears you when you run. Green cells around each exit are safe.</p>
+        <form id="start-form" autocomplete="off">
+          <label for="nickname">Nickname</label>
+          <input id="nickname" name="nickname" maxlength="20" required placeholder="1–20 letters or digits" />
+          <button type="submit">Play</button>
+          <p id="nickname-error" class="bad" hidden>Use 1–20 letters, digits, spaces, _ or -.</p>
+        </form>
+        <p class="help">Arrow keys or WASD to move · hold Shift to run (faster, but noisy)</p>
+      </section>
+
+      <section id="game-view" hidden>
+        <div class="hud">
+          <span>Time left <strong id="timer">0.0</strong> s</span>
+          <span>Game server build <code id="game-build">-</code></span>
+        </div>
+        <div id="board-box">
+          <canvas id="board" aria-label="The maze"></canvas>
+          <div id="overlay" hidden>
+            <h2 id="result-title"></h2>
+            <p id="result-detail"></p>
+            <button id="again" type="button">Play again</button>
+          </div>
+        </div>
+      </section>
+
+      <p id="status" role="status"></p>
+    </main>
+
+    <script type="module" src="game.js?v=__BUILD__"></script>
+  </body>
+</html>

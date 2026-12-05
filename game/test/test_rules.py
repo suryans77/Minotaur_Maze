@@ -8,10 +8,10 @@ from dataclasses import replace
 
 import pytest
 from conftest import TOY_RULES
+from mazecore.movement import Direction, IllegalMove, PlayerInput
+from mazecore.settings import load_rule_settings
 
-from app.movement import Direction, IllegalMove, PlayerInput
 from app.rules import GameOver, GameState, Outcome, Rules
-from app.settings import load_rule_settings
 
 UP, RIGHT, DOWN, LEFT = Direction.UP, Direction.RIGHT, Direction.DOWN, Direction.LEFT
 STAY = PlayerInput()

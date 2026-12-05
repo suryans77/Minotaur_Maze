@@ -7,14 +7,14 @@ no gameplay, no WebSocket. The Phase 1 canvas game page will live in
 `frontend/` separately.
 
 The page is plain HTML, CSS and JavaScript with no build step. `serve.py` uses
-only the Python standard library plus the game's own `app.maze`.
+only the Python standard library plus the shared `mazecore.maze`.
 
 ## Run it
 
 From the repository root (in WSL):
 
 ```sh
-cd game
+cd mazecore
 uv run python ../frontend/maze-viewer/serve.py
 ```
 
@@ -34,7 +34,7 @@ Nothing else in the repository (such as `.env`) is reachable through it.
 Start cells are **not stored** in `maze.json`. The game derives them from the
 maze and `config/game.yaml` (FR-G-17 and the route-complexity rules, see
 `levels/README.md`). For `/api/level`, `serve.py` calls the game's own
-`app.maze.load_level`, so the viewer shows exactly the set the validator
+`mazecore.maze.load_level`, so the viewer shows exactly the set the validator
 checks. It recomputes them on every request, so a reload picks up edits to
 the maze or the settings.
 
@@ -75,7 +75,7 @@ Before drawing, the viewer checks the parts of format version 2 it relies on:
 
 A file that fails these checks is reported, not drawn. The level rules
 themselves (routes, safe zones, start cells) are checked by
-`cd game && uv run python -m app.maze`, not here.
+`cd mazecore && uv run python -m mazecore.maze`, not here.
 
 If the page is opened straight from disk (`file://`), it cannot fetch the
 JSON. It then shows the launch command and offers a file picker.

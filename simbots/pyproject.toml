@@ -1,0 +1,33 @@
+[project]
+name = "minotaur-simbots"
+version = "0.1.0"
+description = "Minotaur Maze sim bots: four scripted players over the game WebSocket, and a runner"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "mazecore",  # maze graph helpers (SRS Appendix A); bots never see hidden game state
+    "websockets>=13",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+mazecore = { path = "../mazecore", editable = true }
+
+[tool.pytest.ini_options]
+testpaths = ["test"]
+pythonpath = ["."]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

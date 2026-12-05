@@ -1,72 +1,121 @@
-"""FastAPI game server: Phase 1 placeholder.
+"""FastAPI game server: the authoritative game (SRS 2.4, 3, Appendix E).
 
-What exists now:
+* ``WS /ws``: one connection plays one game at 10 ticks per second
+  (``app.runtime``, ``app.session``, Appendix E).
+* ``GET /api/info``: service, build, commit and the current model label, so
+  the post-deploy smoke test can check the game server itself runs the new
+  build (Appendix E, "HTTP companion"). Logged as ``http_request``.
+* ``GET /health``: liveness (FR-D-04). ``GET /ready``: readiness, 503 while
+  draining. Neither is logged.
+* ``POST /internal/drain`` and ``GET /internal/games``: used by the pod's
+  ``preStop`` hook to stop new games and wait for games in progress to end
+  (FR-D-18). Accepted only from the pod itself (loopback); the Ingress and
+  the frontend's nginx route only ``/ws`` and ``/api/`` here anyway.
+* ``GET /``: the Phase 1 build page, kept as a direct check of the game
+  server; players load the frontend.
 
-* ``GET /``: the Phase 1 placeholder page with the build number, commit and
-  model version (``app.placeholder``). Replaced by the game page in Phase 2.
-* ``GET /health``: liveness check for Docker and Kubernetes probes (FR-D-04).
-* ``WS /ws``: accepts a connection, tracks it, and cleans up when the client
-  disconnects.
-* Every HTTP request except ``/health`` is written as an Appendix B
-  ``http_request`` event, and unhandled request errors as ``error`` events
-  (``app.eventlog``). WebSocket traffic is not logged per message.
+Every HTTP request except the probes is written as an Appendix B
+``http_request`` event, and unhandled request errors as ``error`` events.
 
-What does not exist yet: the game loop, player movement, the Minotaur, and
-the WebSocket message protocol. Gameplay messages arrive in a later phase
-(Build Plan, Phase 2). Until then the server reads and discards anything a
-client sends. The server is authoritative (SRS 2.4): client messages are
-inputs only, and nothing a client sends can change server state.
-
-Run from ``game/`` with ``uv run uvicorn app.main:app --reload``.
+Run from ``game/`` with ``uv run python -m app.serve`` (or uvicorn for
+development). ``MINOTAUR_URL`` points at the minotaur service.
 """
 
 from __future__ import annotations
 
-import logging
+import asyncio
+import os
+import random
 import time
+from collections.abc import Callable
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, WebSocket
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
+from mazecore.buildinfo import BuildInfo
+from mazecore.confighash import config_hash as load_config_hash
+from mazecore.eventlog import EventLog
+from mazecore.maze import Level, load_level
+from mazecore.policy import RuleBasedPolicy
+from mazecore.settings import RuleSettings, load_rule_settings
+from mazecore.spawn import validate_minotaur_starts
 
 from app import __version__
-from app.buildinfo import BuildInfo
-from app.eventlog import EventLog
+from app.decider import Decider, MinotaurClient
 from app.placeholder import render_page
+from app.rules import Rules
+from app.runtime import Registry, Server, serve
 
-logger = logging.getLogger("game")
 SERVICE = "game"
-# Kubernetes probes hit these every few seconds; logging them would bury real traffic.
-UNLOGGED_PATHS = frozenset({"/health"})
+DEFAULT_MINOTAUR_URL = "http://minotaur:8000"
+# Probes hit these every few seconds; logging them would bury real traffic.
+UNLOGGED_PATHS = frozenset({"/health", "/ready", "/internal/games"})
+LOOPBACK = frozenset({"127.0.0.1", "::1"})
 
 
-class ConnectionRegistry:
-    """The WebSocket connections that are currently open on this server."""
-
-    def __init__(self) -> None:
-        self._active: set[WebSocket] = set()
-
-    def add(self, websocket: WebSocket) -> None:
-        self._active.add(websocket)
-
-    def discard(self, websocket: WebSocket) -> None:
-        self._active.discard(websocket)
-
-    def __len__(self) -> int:
-        return len(self._active)
-
-
-def create_app(info: BuildInfo | None = None, events: EventLog | None = None) -> FastAPI:
+def create_app(
+    info: BuildInfo | None = None,
+    events: EventLog | None = None,
+    *,
+    decider: Decider | None = None,
+    level: Level | None = None,
+    rules: RuleSettings | None = None,
+    config_hash: str | None = None,
+    tick_interval: float | None = None,
+    rng_factory: Callable[[], random.Random] = random.Random,
+    internal_hosts: frozenset[str] = LOOPBACK,
+) -> FastAPI:
     info = BuildInfo.from_env() if info is None else info
-    events = EventLog(SERVICE, info) if events is None else events
+    level = load_level() if level is None else level
+    rules = load_rule_settings() if rules is None else rules
+    violations = validate_minotaur_starts(level, rules.min_start_distance)
+    if violations:  # FR-G-20 is part of level validation: refuse to serve an unplayable level
+        raise ValueError("; ".join(v.message for v in violations))
+    if decider is None:
+        decider = MinotaurClient(os.environ.get("MINOTAUR_URL", "").strip() or DEFAULT_MINOTAUR_URL)
+    if events is None:
+        events = EventLog(SERVICE, info, model_version=lambda: decider.model_label)
+    policy = RuleBasedPolicy(level, rules)
+    _ = policy.patrol_points, policy.region  # derive once at startup
+    server = Server(
+        rules=Rules(level, rules),
+        policy=policy,
+        events=events,
+        info=info,
+        decider=decider,
+        config_hash=load_config_hash() if config_hash is None else config_hash,
+        tick_interval=1 / rules.tick_rate if tick_interval is None else tick_interval,
+        registry=Registry(),
+        rng_factory=rng_factory,
+    )
 
-    app = FastAPI(title="Minotaur Maze game server", version=__version__)
-    app.state.connections = ConnectionRegistry()
+    async def check_minotaur() -> None:
+        """Read the model label at startup (Appendix E). An unreachable service
+        is a real fault worth an ``error`` event: every decision falls back
+        until it answers (FR-M-22)."""
+        problem = await decider.refresh_label()
+        if problem is not None:
+            events.error(
+                f"minotaur service unreachable at startup; decisions fall back until it answers: {problem}"
+            )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        label_task = asyncio.create_task(check_minotaur())  # never blocks startup
+        yield
+        label_task.cancel()
+        await server.registry.abandon_all()
+        await decider.aclose()
+
+    app = FastAPI(title="Minotaur Maze game server", version=__version__, lifespan=lifespan)
+    app.state.server = server
+    app.state.connections = server.registry  # open WebSocket connections
     app.state.build_info = info
     app.state.events = events
 
     @app.middleware("http")
     async def log_requests(request: Request, call_next):
-        """One ``http_request`` event per request except health probes, and an
+        """One ``http_request`` event per request except probes, and an
         ``error`` event for anything unhandled (SRS Appendix B)."""
         method, path = request.method, request.url.path
         logged = path not in UNLOGGED_PATHS
@@ -91,23 +140,41 @@ def create_app(info: BuildInfo | None = None, events: EventLog | None = None) ->
     async def health() -> dict[str, str]:
         return {"status": "ok", "service": SERVICE}
 
+    @app.get("/ready")
+    async def ready() -> JSONResponse:
+        draining = server.registry.draining
+        return JSONResponse({"ready": not draining}, status_code=503 if draining else 200)
+
+    @app.get("/api/info")
+    async def api_info() -> JSONResponse:
+        body = {
+            "service": SERVICE,
+            "build": info.build,
+            "commit": info.commit,
+            "model_version": decider.model_label,
+        }
+        return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+    def internal(request: Request) -> bool:
+        return request.client is not None and request.client.host in internal_hosts
+
+    @app.post("/internal/drain")
+    async def drain(request: Request) -> JSONResponse:
+        if not internal(request):
+            return JSONResponse({"detail": "forbidden"}, status_code=403)
+        server.registry.drain()
+        return JSONResponse({"draining": True, "active_games": server.registry.active_games})
+
+    @app.get("/internal/games")
+    async def games(request: Request) -> JSONResponse:
+        if not internal(request):
+            return JSONResponse({"detail": "forbidden"}, status_code=403)
+        registry = server.registry
+        return JSONResponse({"draining": registry.draining, "active_games": registry.active_games})
+
     @app.websocket("/ws")
     async def game_socket(websocket: WebSocket) -> None:
-        connections: ConnectionRegistry = websocket.app.state.connections
-        # Register before accepting, so the connection is counted by the time
-        # the client sees the handshake complete.
-        connections.add(websocket)
-        try:
-            await websocket.accept()
-            logger.info("websocket connected (%d open)", len(connections))
-            while True:
-                message = await websocket.receive()
-                if message["type"] == "websocket.disconnect":
-                    break
-                # Phase 0: no gameplay protocol yet, so client input is discarded.
-        finally:
-            connections.discard(websocket)
-            logger.info("websocket disconnected (%d open)", len(connections))
+        await serve(websocket, server)
 
     return app
 

@@ -1,7 +1,48 @@
-# Catch-all route: any host, any path -> game. No hostname, so the page answers
+# Ingress routes (load balancer 1, FR-D-11). No hostname, so the app answers
 # on whatever address reaches the controller, including the WSL port-forward at
-# http://localhost:8081/ (ansible/roles/k8s_cluster). Session affinity and the
-# WebSocket timeouts (FR-D-11) arrive with the real game in Phase 2.
+# http://localhost:8081/ (ansible/roles/k8s_cluster).
+#
+#   /ws, /api/...  -> game      (this first Ingress: affinity + WebSocket timeouts)
+#   everything else -> frontend (the page)
+#
+# Two Ingress objects because ingress-nginx applies annotations per Ingress:
+# only the game routes need session affinity and long timeouts.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: minotaur-maze-game
+  namespace: minotaur
+  labels:
+    app.kubernetes.io/part-of: minotaur-maze
+  annotations:
+    # A player's HTTP calls stick to the game pod that serves their game.
+    nginx.ingress.kubernetes.io/affinity: cookie
+    nginx.ingress.kubernetes.io/session-cookie-name: minotaur-game
+    nginx.ingress.kubernetes.io/session-cookie-max-age: "3600"
+    # A game lasts at most game.max_duration_seconds; never cut a WebSocket
+    # for being quiet (the default is 60 s).
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - path: /ws
+            pathType: Exact
+            backend:
+              service:
+                name: game
+                port:
+                  name: http
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: game
+                port:
+                  name: http
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -18,6 +59,6 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: game
+                name: frontend
                 port:
                   name: http

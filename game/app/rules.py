@@ -29,10 +29,17 @@ import random
 from dataclasses import dataclass, replace
 from enum import Enum
 
-from app.maze import Cell, Level
-from app.movement import WALK_SPEED, Direction, IllegalMove, PlayerInput, minotaur_destination, player_path
-from app.perception import hears, line_of_sight
-from app.settings import RuleSettings
+from mazecore.maze import Cell, Level
+from mazecore.movement import (
+    WALK_SPEED,
+    Direction,
+    IllegalMove,
+    PlayerInput,
+    minotaur_destination,
+    player_path,
+)
+from mazecore.perception import hears, line_of_sight
+from mazecore.settings import RuleSettings
 
 
 class GameOver(RuntimeError):
@@ -64,6 +71,37 @@ class TickReport:
     minotaur_heard: bool
     in_sight: bool  # the Minotaur and the player see each other
     outcome: Outcome
+
+
+class MoveSchedule:
+    """Which ticks are move ticks, for the Minotaur (SRS 4.2, "Minotaur speed")
+    and, the same way, for the player (FR-G-06, ``player.speed``).
+
+    A move credit counted exactly in hundredths starts at ``1 - speed``.
+    Before each tick it gains ``speed``; if it is then at least 1 the tick is
+    a move tick and the credit drops by 1. Tick 1 is therefore always a move
+    tick, speed 1.0 moves every tick and speed 0.8 on 4 ticks in every 5.
+    """
+
+    SCALE = 100
+
+    def __init__(self, speed_hundredths: int) -> None:
+        if not 1 <= speed_hundredths <= self.SCALE:
+            raise ValueError(f"speed must be 0.01 to 1.00, got {speed_hundredths}/100")
+        self.speed = speed_hundredths
+        self.credit = self.SCALE - speed_hundredths
+
+    def peek(self) -> bool:
+        """Whether the next tick is a move tick, without advancing."""
+        return self.credit + self.speed >= self.SCALE
+
+    def next_tick(self) -> bool:
+        """Advance by one tick; True if the Minotaur moves on it."""
+        self.credit += self.speed
+        if self.credit >= self.SCALE:
+            self.credit -= self.SCALE
+            return True
+        return False
 
 
 class Rules:
@@ -107,14 +145,29 @@ class Rules:
         return self.settings.run_speed if running else WALK_SPEED
 
     def step(
-        self, state: GameState, player_input: PlayerInput, minotaur_move: Direction | None
+        self,
+        state: GameState,
+        player_input: PlayerInput,
+        minotaur_move: Direction | None,
+        *,
+        minotaur_moves: bool = True,
     ) -> tuple[GameState, TickReport]:
+        """Apply one tick. ``minotaur_moves`` is whether this is one of the
+        Minotaur's move ticks (``MoveSchedule``); on other ticks its move is
+        not applied and it stays where it is (SRS 4.2, "Minotaur speed")."""
         if state.outcome is not Outcome.ONGOING:
             raise GameOver(f"the game has ended: {state.outcome.value}")
 
-        minotaur_to = minotaur_destination(
-            self.level, state.minotaur, minotaur_move, state.minotaur_idle_ticks, self.settings.max_idle_ticks
-        )
+        if minotaur_moves:
+            minotaur_to = minotaur_destination(
+                self.level,
+                state.minotaur,
+                minotaur_move,
+                state.minotaur_idle_ticks,
+                self.settings.max_idle_ticks,
+            )
+        else:
+            minotaur_to = state.minotaur
 
         target_exit = self._exit_cells[state.active_exit]
         planned = player_path(

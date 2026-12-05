@@ -42,6 +42,34 @@ Requirement IDs are never renumbered. A requirement that was removed keeps its I
 | FR-D-24 | `config/game.yaml` is baked into the image at build time, never mounted as a ConfigMap | Ties settings to the build number, so every log event's `build` field identifies exactly which game dynamics produced it |
 | Appendix B `http_request` | Services log one `http_request` event per request (health probes excluded); game-only common fields are required on game events only | Gives the Phase 1 placeholder real events to show in Kibana (CR-06, CR-12), and feeds the Platform dashboard's requests-per-pod and errors-by-service panels (Section 8.2) |
 
+### Changed at the start of Phase 2
+
+Team decisions D1–D8 from the Phase 2 readiness review. They define the contracts that the game, Minotaur service, frontend and sim bots share before any of them is built. Existing IDs keep their meaning. Where an ID is amended, the new text replaces the old.
+
+| ID | Before | Now | Why |
+|---|---|---|---|
+| FR-G-04 | Acceptance: the request schema has no active-exit field | The minotaur service also **rejects** any request field not listed in Appendix D. An active exit, or the player's position while unseen, cannot be sent even by mistake | A missing field can be added by accident. A rejected field fails loudly, and a test can prove it |
+| FR-G-06 | The player moves one cell per tick; 2 running | The player moves on the ticks `player.speed` schedules (0.6: 6 cells/s walking, 12 running), the same scheduler as the Minotaur's. After the first playtest the same change set also tuned two values in `config/game.yaml` and `levels/`: hearing radius 6 → 12 cells, and the maze 35 × 35 → 25 × 25. A second playtest set the Minotaur's speed 0.8 → 0.6, equal to the player's, and the hearing radius 12 → 15 | Requested after the first playtest. One cell per tick (10 cells/s) gave no way to make the player slower without slowing the Minotaur too; in bot games the purposeful bots were never caught |
+| FR-G-09 | The Minotaur moves at 1 cell per tick | It moves at most 1 cell per tick, on the ticks scheduled by `minotaur.speed` (at most 1.0, starting at 0.8). The decision API is unchanged | CR-11's demo pushes a faster Minotaur. At a fixed 1 cell per tick there was nothing faster to push, and one move per decision cannot exceed it |
+| FR-G-11 | A game ends in a win or a loss | A game can also end in a `timeout` (FR-G-18) or be `abandoned` (FR-G-19). Win and loss are unchanged | Without a time limit, a game can run forever: a player resting in a safe zone, a bot circling a loop, or a closed browser tab. That would also hang the pipeline integration test |
+| FR-G-12 | No message protocol specified | The WebSocket protocol is Appendix E | The frontend, the game server and the sim bots must speak exactly the same protocol |
+| FR-G-14 | Acceptance: both version labels match the deployed image tags | The build label matches the deployed build. The model label shows the minotaur service's `model_version`: `rule-based` in Phase 2 | The rule-based Minotaur has no model image tag to match |
+| FR-G-18 | — (new) | Time limit, from `game.max_duration_seconds`: 45 s, at least 10 s shorter than the 60 s drain (FR-D-18) | See FR-G-11. A game must always fit inside the drain, or a rollout would cut it off |
+| FR-G-19 | — (new) | A game whose player disconnects or breaks the protocol ends as `abandoned`, at the next tick boundary without applying that tick. A server that is shutting down drains: games in progress finish, and only one still running when the process must exit is abandoned | Client reconnect was removed with FR-D-19, so a disconnected game can never resume. Drain-and-finish is how FR-D-18 and CR-16 keep players connected through a rollout |
+| FR-G-20 | — (new) | The Minotaur starts on a random cell outside every safe zone, with a neighbour it may enter, at least `minotaur.min_start_distance` from the player's start | The Minotaur's start was left to the caller. It is balance-relevant, so it belongs in `config/game.yaml`. The neighbour guarantees it always has a legal move |
+| FR-M-03 | "No recent sighting or noise" | "Recent" means within `minotaur.memory_seconds` | An undefined window cannot be tested or tuned |
+| FR-M-18 | "Nearest exit" undefined | Scored offline from what the Minotaur knew, with the same rule as the live baseline (Appendix B, "Offline scoring") | Live and offline accuracy must be comparable. The player's hidden position would make the baseline unfairly strong |
+| FR-M-22 | Fallback on an error or a missed deadline | Also on an **illegal move** (one the game rules reject, such as a move into a wall or safe zone, or standing still past the anti-camping limit) and on a **configuration mismatch**. New `fallback.reason` values `illegal_move` and `config_mismatch`. A last resort covers a failing fallback | The game server must keep playing whatever the service returns. Each failure is distinct and worth seeing separately on the dashboard |
+| FR-M-24 | — (new) | The minotaur service implements the stateless decision API in Appendix D, including a `config_hash` check | The API was a shared contract (Build Plan, "Two contracts") with no written definition. Both images bake their own configuration, and a rollout briefly pairs different builds |
+| Appendix A | — | New `mazecore/` package, shared by `game/`, `minotaur/` and `simbots/` | One implementation of the maze, the movement rules, perception, the event envelope and the rule-based Minotaur. The FR-M-22 fallback and the remote service therefore cannot behave differently |
+| Appendix B `game_end.result` | `escaped`, `caught` | Adds `timeout` and `abandoned` | FR-G-18, FR-G-19 |
+| Appendix B `fallback.reason` | `error`, `deadline` | Adds `illegal_move` and `config_mismatch` | FR-M-22 as amended |
+| Appendix B `prediction_outcome` | Emission time undefined | Exactly ten events per game, written when the game ends, at 10 %, 20 % … 100 % of game time. `model_version` and the new `from_fallback` identify the decision evaluated | One unambiguous cadence for live accuracy per model version (FR-M-16), without fallback decisions mixed in. FR-M-10 and FR-M-18 do not read these events. They are scored offline by replay, with the same rule |
+| Appendix B `game_start`, `step` | No Minotaur position | `game_start` adds `minotaur_start` and `minotaur_seen`. `step` adds `minotaur_x`, `minotaur_y` and `minotaur_heard` | The offline replay must rebuild exactly what the Minotaur knew. These fields are logged only, never sent to the Minotaur or to a client |
+| Appendix B `minotaur_decision` | Model fields assumed a model | The rule-based Minotaur fills `predicted_exit` with the "nearest exit" baseline (FR-M-18). `exit_confidence` and `intercept_cell` are `null` | Lets Phase 2 produce real `prediction_outcome` events without any ML, and records the baseline's live accuracy |
+| Appendix B `app_deployed` | Transport unspecified | One event per deployed image, sent by the deploy stage to a localhost-only Logstash HTTP input | Pipeline events are not written by a pod, so Filebeat never sees them |
+| Appendix B | All events assumed to exist at once | The table "When each event type first appears" records which phase first produces each event | `model_trained` and `model_deployed` come from the model pipeline (Phase 4). They are verified then, never simulated earlier |
+
 ## 1. Introduction
 
 ### 1.1 Purpose
@@ -131,20 +159,23 @@ The game is one grid maze in which the player must reach the single active exit 
 | FR-G-01 | The system shall provide one fixed level: a braid maze on a grid of at least 25×25 with 10–20% of walls removed | The level loads from a versioned file in the repo |
 | FR-G-02 | Every exit shall be reachable from every valid start cell by at least two distinct simple routes. A route is a sequence of orthogonal moves through walkable cells that visits no cell twice. It terminates at its destination exit, the first time it reaches it, and never passes through either of the other two exits. Two routes are distinct if their cell sequences differ; they may share intermediate cells | The level-validation test passes: for every valid start cell and each of the 3 exits, with the other two exits treated as blocked, at least two distinct simple routes ending at that exit are found. A start cell with only one such route, or none, to any exit is rejected |
 | FR-G-03 | The level shall have exactly 3 exits; one is chosen at random as active at game start | The active exit varies across 100 games |
-| FR-G-04 | The active exit shall be shown to the player and never sent to the Minotaur service | Minotaur API request schema has no active-exit field |
+| FR-G-04 | The active exit shall be shown to the player and never sent to the Minotaur service | The Minotaur API request schema (Appendix D) has no active-exit field, and the service rejects a request carrying any field the schema does not list |
 | FR-G-05 | Every exit shall have a safe zone of 2 cells the Minotaur cannot enter | Movement test rejects Minotaur moves into any safe zone |
-| FR-G-06 | The player moves one cell per tick with arrow keys; holding Shift runs at 2 cells per tick | Movement unit tests pass |
-| FR-G-07 | Running shall create noise the Minotaur hears within 6 cells; walking creates none | Noise events appear only while running |
+| FR-G-06 | The player moves with the arrow keys on the ticks that `player.speed` schedules, exactly as the Minotaur's speed is scheduled (Section 4.2): one cell per move, or `player.run_speed` cells while holding Shift | Movement unit tests pass. At speed 0.6 the player moves on exactly 3 of every 5 ticks |
+| FR-G-07 | Running shall create noise the Minotaur hears within `noise.hearing_radius` cells (15); walking creates none | Noise events appear only while running |
 | FR-G-08 | The Minotaur shall see the player only along an unobstructed straight corridor | Line-of-sight unit tests pass |
-| FR-G-09 | The Minotaur moves at 1 cell per tick and may not stay still for more than 3 seconds | Anti-camping test passes |
+| FR-G-09 | The Minotaur moves at most 1 cell per tick, on the ticks that `minotaur.speed` schedules (Section 4.2), and may not stay still for more than 3 seconds | Anti-camping test passes. At speed 0.8 the Minotaur gets a move on exactly 4 of every 5 ticks, and at 1.0 on every tick |
 | FR-G-10 | **Removed** — smoke bomb | — |
-| FR-G-11 | The game ends in a win when the player reaches the active exit, or a loss when the Minotaur reaches the player's cell | End-state unit tests pass |
-| FR-G-12 | The server runs the game loop at 10 ticks per second and broadcasts state over WebSocket | Clients receive 10 updates per second ±10% |
+| FR-G-11 | The game ends in a win when the player reaches the active exit, or a loss when the Minotaur reaches the player's cell. It can also end in a timeout (FR-G-18) or be abandoned (FR-G-19) | End-state unit tests pass |
+| FR-G-12 | The server runs the game loop at 10 ticks per second and broadcasts state over WebSocket using the protocol in Appendix E | Clients receive 10 updates per second ±10% |
 | FR-G-13 | The player sees the whole maze layout and the active exit, but sees the Minotaur only when it is in line of sight | Rendering test with a fixed seed |
-| FR-G-14 | The UI shows game timer, build version and Minotaur model version | Both version labels match the deployed image tags |
+| FR-G-14 | The UI shows game timer, build version and Minotaur model version | The build label matches the deployed build number. The model label matches the `model_version` the minotaur service reports: `rule-based` in Phase 2, and `model-<build>` of the deployed model image from Phase 4 |
 | FR-G-15 | A player enters a nickname to start; no account or password is required | Game starts with nickname only |
 | FR-G-16 | **Removed** — leaderboard | — |
 | FR-G-17 | The player's start cell shall be chosen at random each game from a set of valid start cells, each at least 12 cells from every exit | Start cell varies across 100 games; FR-G-02 holds for every one of them |
+| FR-G-18 | A game still in progress after `game.max_duration_seconds` ends as a `timeout`. The limit is counted in ticks: `round(max_duration_seconds × tick_rate)`. If the tick that reaches the limit also produces an escape or a catch, that result stands. `max_duration_seconds` must be at least 10 s shorter than the game pods' termination grace period (FR-D-18), so that a game in progress always finishes during a drain | A game in which neither side can reach the other ends as `timeout` on exactly the limit tick; escapes and catches before it are unaffected. A test checks `config/game.yaml` against `k8s/game.yaml` |
+| FR-G-19 | If the player's connection closes before the game ends (a disconnect, or a protocol violation that makes the server close the connection, Appendix E), the game ends as `abandoned` at the next tick boundary. That tick is not applied: no `step` event or `state` message is produced for it. A game server that is shutting down (FR-D-18) stops accepting new games and lets games in progress play to their normal end. Only a game still in progress when the process must exit is abandoned, in the same way. No game is left running without a player | Closing the socket mid-game produces exactly one `game_end` with `result: abandoned` within one tick, and exactly `duration_s × tick_rate` `step` events. A game in progress during a `game` rollout finishes with its normal result |
+| FR-G-20 | The Minotaur's start cell shall be chosen at random each game from the walkable cells outside every safe zone that have at least one neighbour the Minotaur may enter and are at least `minotaur.min_start_distance` moves, by shortest walkable path, from the player's start cell | Over 100 games, every Minotaur start is valid and far enough from the player. Level validation fails if any start cell has no eligible Minotaur start |
 
 The tick rate, ranges and timings above are starting values. They are tuned by the settings sweep (FR-M-20) and recorded in `config/game.yaml`, so a balance change is a normal commit through the pipeline.
 
@@ -165,13 +196,17 @@ Difficulty is controlled by game settings, not by the model. The model makes the
 
 | Setting | Starting value | Effect of raising it |
 |---|---|---|
-| Minotaur speed, relative to player walk | 1.0 | Harder for the player |
+| Minotaur speed (`minotaur.speed`, moves per tick, at most 1.0, Section 4.2). Kept below 1.0 so the CR-11 demo can raise it | 0.6, the same as the player | Harder for the player |
 | Minotaur sight range | Whole straight corridor | Harder |
-| Hearing radius for running | 6 cells | Harder |
-| Player running speed | 2 cells per tick | Easier |
+| Hearing radius for running | 15 cells | Harder |
+| Player speed (`player.speed`, moves per tick, at most 1.0) | 0.6 | Easier |
+| Player running speed | 2 cells per move | Easier |
 | Safe-zone radius around exits | 2 cells | Easier |
 | Walls removed (braid ratio) | 10–20% | Easier — more escape routes |
 | Minimum start distance from any exit | 12 cells | Harder |
+| Minotaur memory: how long a sighting or noise counts as recent (FR-M-03) | 5 s | Harder |
+| Minimum Minotaur start distance from the player (FR-G-20) | 15 cells | Easier |
+| Game time limit (FR-G-18). At least 10 s shorter than the 60 s drain (FR-D-18) | 45 s | Easier: more time to find another route |
 
 Settings are chosen by the sweep (FR-M-20), then checked against real human games in Kibana after each playtest session.
 
@@ -195,12 +230,30 @@ A **move predictor** (next move at a junction) remains specified as an optional 
 |---|---|
 | FR-M-01 | When the player is in sight, the Minotaur shall chase them using A* pathfinding. No model is involved |
 | FR-M-02 | When the player is out of sight, the Minotaur shall ask the exit predictor for the most likely target exit, compute the route from the player's last known position to that exit, and move to an interception point on that route ahead of the player's expected progress |
-| FR-M-03 | With no recent sighting or noise, the Minotaur shall patrol between the three exits, outside their safe zones |
+| FR-M-03 | With no recent sighting or noise, the Minotaur shall patrol between the three exits, outside their safe zones. A sighting or noise is recent for `minotaur.memory_seconds` after it was observed |
 | FR-M-04 | Each decision shall return in under 20 ms at p95 |
 | FR-M-05 | Every response shall include the model version that produced it |
-| FR-M-22 | If the minotaur service returns an error or exceeds a 50 ms deadline, the game server shall fall back to rule-based hunting for that decision and log a `fallback` event |
+| FR-M-22 | If the minotaur service returns an error, exceeds a 50 ms deadline, returns a move the game rules reject (an illegal move), or refuses the request because its gameplay configuration differs (Appendix D), the game server shall fall back to rule-based hunting for that decision and log a `fallback` event with `reason` `error`, `deadline`, `illegal_move` or `config_mismatch`. If the fallback itself fails, the Appendix D last resort applies |
+| FR-M-24 | The minotaur service shall implement the stateless decision API in Appendix D. Any pod can answer any decision, because everything a decision needs is in the request |
 
-FR-M-22 means the rule-based Minotaur built in Phase 2 is never thrown away: it is retained as the ablation baseline (FR-M-19) *and* as the production circuit breaker.
+FR-M-22 means the rule-based Minotaur built in Phase 2 is never thrown away: it is retained as the ablation baseline (FR-M-19) *and* as the production circuit breaker. It lives in `mazecore/` (Appendix A). The minotaur service and the game server's fallback import the same code, and the `config_hash` check (Appendix D) ensures they run with the same configuration. A fallback decision is therefore exactly the decision the rule-based service would have made.
+
+**The rule-based Minotaur (Phase 2).** It has the same three modes as the ML Minotaur. Only `hunt` differs, because there is no exit predictor:
+
+| Mode | When | Rule-based behaviour |
+|---|---|---|
+| `chase` | The player is in sight now (FR-M-01) | A* towards the player's cell over the cells the Minotaur may enter. If the player stands inside a safe zone, the target becomes the nearest cell the Minotaur may enter |
+| `hunt` | Not in sight, but a sighting or noise is recent (FR-M-03) | A* towards the most recent sighting or noise cell. On arrival, the Minotaur keeps searching nearby until the memory expires. The ML Minotaur replaces this with interception (FR-M-02) in Phase 4 |
+| `patrol` | Nothing recent (FR-M-03) | Cycles between patrol points just outside each exit's safe zone |
+
+In every mode the Minotaur never chooses a move into a wall or a safe zone (FR-G-05). It never stands still past the anti-camping limit (FR-G-09): once `idle_ticks` reaches `round(max_idle_seconds × tick_rate)`, it must move. It still reports a `predicted_exit`, the nearest-exit baseline defined in Appendix D, but does not use that prediction to hunt.
+
+**Minotaur speed (FR-G-09, CR-11).** `minotaur.speed` is the number of moves the Minotaur gets per tick, with `0 < speed ≤ 1` and at most two decimal places. The game engine decides on which ticks the Minotaur moves, and the decision API does not change:
+
+- The engine keeps a move credit, counted exactly in hundredths, which starts at `1 − speed`. Before each tick it adds `speed`. If the credit is then at least 1, the tick is a *move tick*: the decision's move is applied, and the credit drops by 1.
+- Tick 1 is therefore always a move tick. Speed 1.0 moves on every tick, and speed 0.8 on 4 ticks in every 5.
+- Every tick still has a decision (Appendix D). The decision is checked and logged the same way on every tick. On a tick that is not a move tick, its move is not applied and the Minotaur stays where it is.
+- `idle_ticks` counts every consecutive tick on which the Minotaur did not move, move tick or not. The anti-camping limit above is unchanged. Below speed 1.0 the Minotaur may therefore overrun it by at most one tick, until its next move tick.
 
 ### 4.3 Training pipeline
 
@@ -242,7 +295,7 @@ A good model is one that clearly beats simple rules, not one with a high accurac
 
 | ID | Requirement | Pass condition |
 |---|---|---|
-| FR-M-18 | Baseline | The exit predictor beats "nearest exit" at 50% of game time, and beats the 33% uniform-random floor throughout |
+| FR-M-18 | Baseline | The exit predictor beats "nearest exit" at 50% of game time, and beats the 33% uniform-random floor throughout. Both are scored offline as in Appendix B, "Offline scoring": only from what the Minotaur knew, never from the player's hidden position, and with a `null` prediction counted as incorrect, exactly as the live baseline is scored |
 | FR-M-19 | Ablation | With identical settings, the ML Minotaur's catch rate against the purposeful bots is clearly higher than the rule-based Minotaur's |
 | FR-M-20 | Settings sweep | A script runs 200 bot games for each of 2–3 combinations of Minotaur speed and sight range, and selects the combination minimising `abs(catch_rate − 50)` |
 | FR-M-21 | **Removed** — per-level speed fallback | — |
@@ -434,7 +487,7 @@ Every service writes one JSON event per line to stdout. Filebeat ships them to L
 
 ### 8.1 Log pipeline
 
-1. Services log structured JSON to stdout (schema in Appendix B).
+1. Services log structured JSON to stdout (schema in Appendix B). Pipeline events (`app_deployed`, `model_deployed`) are not written by any pod. The Jenkins deploy stage sends them as the same JSON to a Logstash `http` input bound to `127.0.0.1` on the host. Like the Beats input, it accepts no connections from outside the host, and they then pass through steps 3–5 like any other event.
 2. Filebeat, as a DaemonSet, collects container logs and adds Kubernetes metadata: pod name, deployment, namespace, image tag.
 3. Logstash parses the JSON, drops malformed lines, tags `source: human|bot` and `bot_style` on game events, and routes events to the indices `minotaur-game-*`, `minotaur-ai-*` and `minotaur-pipeline-*`.
 4. Elasticsearch keeps 30 days of data under an index lifecycle policy.
@@ -542,13 +595,16 @@ Steps 4, 5 and 8 are each under two minutes and need no training run, so they ar
 ```text
 minotaur-maze/
 ├── frontend/              # canvas game page, served by nginx
-├── game/                  # FastAPI game server: rules, loop, WebSocket
+│   └── maze-viewer/       # read-only level viewer (development aid, not deployed)
+├── mazecore/              # shared package: maze, rules primitives, rule-based Minotaur (see below)
 │   └── test/
-├── minotaur/              # FastAPI service: model + hunting logic + rule-based fallback
+├── game/                  # FastAPI game server: rules, loop, WebSocket, FR-M-22 fallback
+│   └── test/
+├── minotaur/              # FastAPI decision service (Appendix D): rule-based now, model from Phase 4
 │   └── test/
 ├── features/              # shared feature extraction, imported by model/ and minotaur/ (FR-M-23)
 ├── model/                 # trainer, gates, config.yaml
-├── simbots/               # 4 scripted player bots, bot runner, load test
+├── simbots/               # 4 scripted player bots, bot runner, load test; play over Appendix E
 ├── levels/                # the one level file
 ├── config/game.yaml       # tick rate, ranges, timings, Minotaur speed
 ├── k8s/                   # Deployments, Services, Ingress, HPA, Job, DaemonSet
@@ -564,33 +620,108 @@ minotaur-maze/
 └── Jenkinsfile.model
 ```
 
-`features/` is new in v2 and is the only structural addition. It exists so that train-time and serve-time features cannot drift apart.
+`features/` is new in v2. It exists so that train-time and serve-time features cannot drift apart.
+
+`mazecore/` was added at the start of Phase 2, for the same reason. It is a plain Python package that `game/`, `minotaur/` and `simbots/` each depend on through a path dependency, and it is copied into each of their images. It holds:
+
+- the level: loading and validating `levels/maze.json` with the `level` settings, and the graph algorithms behind them;
+- the rule settings from `config/game.yaml`;
+- movement legality, line of sight and hearing;
+- the rule-based Minotaur policy: the FR-M-19 ablation baseline and the FR-M-22 fallback;
+- the Appendix B event envelope and build information.
+
+The game server keeps what only it may do: the authoritative tick engine, the game loop and the WebSocket endpoint. `features/` stays separate, because only `model/` and `minotaur/` use it. Both the game and minotaur images bake in `levels/` and `config/game.yaml` (FR-D-24), so a build's two services agree on the maze and its settings. When a rollout pairs builds that do not, the `config_hash` check (Appendix D) detects it.
 
 ### Appendix B — Log event schema
 
 Common fields come in two groups:
 
 - **Every event** carries `ts`, `event`, `service`, `build` and `model_version`.
-- **Game events** — every event that belongs to one game: `game_start`, `step`, `minotaur_decision`, `prediction_outcome`, `fallback`, `game_end`, and an `error` raised inside a game — also carry `game_id`, `source` (`human` or `bot`) and, for bot games, `bot_style`.
+- **Game events** — every event that belongs to one game: `game_start`, `step`, `minotaur_decision`, `prediction_outcome`, `fallback`, `game_end`, and an `error` raised inside a game — also carry `game_id`, `source` (`human` or `bot`) and, for bot games, `bot_style` (`exit_rusher`, `backtracker`, `right_turner` or `random_walker`; `null` for human games).
 
 Events outside a game (`http_request`, `model_trained`, `model_deployed` / `app_deployed`, and an `error` outside a game) leave out `game_id`, `source` and `bot_style`; Logstash applies its `source` and `bot_style` checks to game events only. Pod, deployment, namespace and image identity come from the Kubernetes metadata Filebeat adds (Section 8.1 step 2), not from fields in the event.
+
+Conventions: a cell is `[x, y]`, as in `levels/README.md`. An exit is identified by its id (`0`, `1` or `2`). A direction is `up`, `right`, `down` or `left`. Ticks are numbered from 1: tick *n* is the *n*-th step of the game.
 
 Event-specific fields:
 
 | Event | Service | Extra fields |
 |---|---|---|
-| `game_start` | game | `active_exit`, `start_cell`, `player_nick` |
-| `step` | game | `tick`, `x`, `y`, `move`, `dist_to_exits`, `running`, `minotaur_seen` |
+| `game_start` | game | `active_exit`, `start_cell`, `player_nick`, `minotaur_start`, `minotaur_seen` |
+| `step` | game | `tick`, `x`, `y`, `move`, `dist_to_exits`, `running`, `minotaur_seen`, `minotaur_x`, `minotaur_y`, `minotaur_heard` |
 | `minotaur_decision` | minotaur | `mode` (chase, hunt, patrol), `predicted_exit`, `exit_confidence`, `intercept_cell`, `latency_ms`, `pod` |
-| `prediction_outcome` | game | `predicted_exit`, `actual_exit`, `correct`, `game_time_pct` |
-| `fallback` | game | `reason` (error or deadline), `latency_ms` |
-| `game_end` | game | `result` (escaped, caught), `duration_s`, `exit_used`, `catch_x`, `catch_y` |
+| `prediction_outcome` | game | `predicted_exit`, `actual_exit`, `correct`, `game_time_pct`, `from_fallback` |
+| `fallback` | game | `reason` (error, deadline, illegal_move or config_mismatch), `latency_ms` |
+| `game_end` | game | `result` (escaped, caught, timeout, abandoned), `duration_s`, `exit_used`, `catch_x`, `catch_y` |
 | `model_trained` | trainer | `metrics`, `rows`, `data_window`, `gates` (pass or fail per gate, with measured values) |
 | `model_deployed` / `app_deployed` | pipeline | `image`, `commit`, `build` |
 | `error` | any | `message`, `stack` |
 | `http_request` | game, minotaur | `method`, `path`, `status`, `latency_ms`. Not written for health-check probes (`/health`) |
 
 Note that `prediction_outcome` carries `game_time_pct`. The quality gate (FR-M-10) is evaluated at 50% of game time, and accuracy is meaningless without knowing how far into a game a prediction was made — early predictions are near-random by design.
+
+**Field definitions.** These are the precise meanings of fields whose names alone are ambiguous:
+
+| Event | Field | Definition |
+|---|---|---|
+| Game events written by `game` | `model_version` | The game server's current model label (Appendix E, "Version labels"). `prediction_outcome` is the exception, below |
+| `game_start` | `start_cell` | The player's start cell (FR-G-17) |
+| `game_start` | `player_nick` | The nickname from the `start` message (Appendix E). Bots send their style as the nickname. `bot_style` remains the field that identifies a bot game |
+| `game_start` | `minotaur_start` | The Minotaur's start cell (FR-G-20) |
+| `game_start` | `minotaur_seen` | Whether the player and the Minotaur were in line of sight at game start: the `sighting` for the tick-1 decision |
+| `step` | — | One event per applied tick per game, written after the tick is applied, including the tick that ends the game. The tick at which a game is abandoned is not applied (FR-G-19) and has no `step` |
+| `step` | `x`, `y` | The player's cell after the tick |
+| `step` | `move` | The direction applied this tick, or `null` if the player did not try to move. Running is recorded in `running` |
+| `step` | `dist_to_exits` | List of three integers, indexed by exit id: the shortest walkable path from the player's cell after the tick to each exit |
+| `step` | `running` | Whether the player ran this tick |
+| `step` | `minotaur_seen` | Whether the player and the Minotaur were in line of sight at the end of the tick (FR-G-08). The same value decides whether the player is shown the Minotaur |
+| `step` | `minotaur_x`, `minotaur_y` | The Minotaur's cell after the tick |
+| `step` | `minotaur_heard` | Whether the Minotaur heard the player run this tick (FR-G-07). The noise cell is the player's cell after the tick, `x`, `y` |
+| `game_start`, `step` | Minotaur fields | Logged for the offline replay only. They go to Elasticsearch, and never into a decision request (beyond `sighting` and `noise`) or a client message (beyond Appendix E) |
+| `minotaur_decision` | — | One event per decision the minotaur service returns. Fallback decisions are made in the game server and recorded as `fallback` events instead |
+| `minotaur_decision` | `predicted_exit`, `exit_confidence`, `intercept_cell` | As in the Appendix D response. The rule-based Minotaur logs the nearest-exit baseline as `predicted_exit`, and `null` for the other two |
+| `minotaur_decision` | `latency_ms` | Time spent inside the service on this decision, from receiving the request to sending the response |
+| `minotaur_decision` | `pod` | The pod's hostname. It is carried in the event itself because per-pod decision latency is a Platform dashboard panel |
+| `fallback` | `reason` | `error`: the request failed or the service answered with a non-2xx status (other than 409) or an invalid body. `deadline`: there was no answer within 50 ms. `illegal_move`: the answer's move breaks the game rules (FR-M-22). `config_mismatch`: the service answered 409 because its `config_hash` differs (Appendix D) |
+| `fallback` | `latency_ms` | Time the game server waited before giving up on the service |
+| `prediction_outcome` | `model_version` | The `model_version` of the decision evaluated at this checkpoint (step 4 below), not the game server's label. A fallback decision is `rule-based` |
+| `prediction_outcome` | `from_fallback` | `true` if that decision was made by the game server's fallback (FR-M-22) rather than returned by the minotaur service |
+| `game_end` | `duration_s` | Number of ticks applied, which is also the number of `step` events, divided by `tick_rate`. A game abandoned before tick 1 has `duration_s` 0 |
+| `game_end` | `exit_used` | The exit id the player escaped through, which is always the active exit. `null` unless `result` is `escaped` |
+| `game_end` | `catch_x`, `catch_y` | The catch cell. `null` unless `result` is `caught` |
+| `app_deployed` | — | One event per deployed image, so each service's rollout is a separate marker. `image` is the full reference `<namespace>/<service>:<build>`. `commit` is the full Git commit. `build` is the common field |
+
+**`prediction_outcome` cadence.** This is the only rule for when the event is written:
+
+1. It is written when a game ends, for every result, provided the game lasted at least one tick (`T ≥ 1`, where `T` is the number of ticks applied).
+2. Every such game gets **exactly ten** events, one for each `game_time_pct` in 10, 20, … 100.
+3. Checkpoint `p` is tick `t_p = ceil(p × T / 100)`. Short games reuse ticks, so if `T = 4`, checkpoints 10 and 20 are both tick 1.
+4. The decision evaluated is the one for tick `t_p`, whether it came from the minotaur service or from the fallback. Every applied tick has exactly one decision used by the game. `predicted_exit` is that decision's `predicted_exit`, which may be `null`.
+5. `actual_exit` is the game's active exit.
+6. `correct` is `predicted_exit == actual_exit`, and is `false` when `predicted_exit` is `null`. A Minotaur that cannot predict scores zero, never a free guess.
+
+Accuracy at `p` % of game time is the share of `correct: true` events with that `game_time_pct`. To compare model versions (FR-M-16), group by `model_version` with `from_fallback: false`, so fallback decisions never count towards a model. To exclude abandoned games, group by game result.
+
+**Offline scoring (FR-M-10, FR-M-18).** The quality gate and the baseline requirement are evaluated offline, by replaying held-out games from their `game_start` and `step` events. They never read live `prediction_outcome` events; a candidate model has none. The replay uses the same checkpoints and scoring as above (steps 3, 5 and 6), and only what the Minotaur knew:
+
+1. The Minotaur's observations are rebuilt from the events. `game_start.minotaur_seen` is a sighting of `start_cell` at game start. For each tick *t*, `step.minotaur_seen` is a sighting, and `step.minotaur_heard` a noise, at that step's `x`, `y`, at the end of tick *t*. The Minotaur's own cells are `minotaur_start` and `minotaur_x`, `minotaur_y`.
+2. At checkpoint `p`, a predictor is given the observations up to the end of tick `t_p − 1` (up to game start when `t_p = 1`). That is exactly what the live decision for tick `t_p` had. Models compute their features from these with the shared feature module (FR-M-23).
+3. The nearest-exit baseline applies the Appendix D rule to the same observations: the exit with the shortest walkable path from the most recently observed cell, with ties going to the lowest id. It is `null` (incorrect) before any observation.
+
+The player's true position on ticks the Minotaur did not observe, and `dist_to_exits`, are never inputs to a prediction. They remain available for labels and analysis.
+
+**When each event type first appears.** The Phase 2 exit gate ("every event type in Appendix B arrives in Elasticsearch") covers the event types produced in Phase 2. `model_trained` and `model_deployed` are produced only by the model pipeline. They are verified at the Phase 4 gate, never simulated before it exists.
+
+| Event | Produced by | First produced | Verified at |
+|---|---|---|---|
+| `http_request`, `error` | game, minotaur | Phase 1 (game), Phase 2 (minotaur) | Phase 2 gate |
+| `game_start`, `step`, `game_end` | game | Phase 2 | Phase 2 gate |
+| `minotaur_decision` | minotaur | Phase 2 | Phase 2 gate |
+| `fallback` | game | Phase 2 (FR-M-22 fallback) | Phase 2 gate |
+| `prediction_outcome` | game | Phase 2, nearest-exit baseline (FR-M-18) | Phase 2 gate |
+| `app_deployed` | pipeline (deploy stage) | Phase 2 | Phase 2 gate |
+| `model_trained` | trainer Job | Phase 4 | **Phase 4 gate** |
+| `model_deployed` | model pipeline | Phase 4 | **Phase 4 gate** |
 
 ### Appendix C — ngrok service
 
@@ -621,3 +752,130 @@ WantedBy=multi-user.target
 - `Restart=on-failure` with `RestartSec=5` brings the agent back after a crash. `StartLimitIntervalSec=0` stops systemd giving up if the network is slow to come up at boot.
 - `User=ngrok` runs the agent as an unprivileged system user, not root.
 - Logs go to the journal: `journalctl -u ngrok`.
+
+### Appendix D — Minotaur decision API (FR-M-24)
+
+The game server asks the minotaur service for one decision per tick per game: `POST /decide`, through the minotaur Service (load balancer 2). That includes ticks on which the Minotaur is not scheduled to move (Section 4.2, "Minotaur speed"); on those, the decision is checked and logged, but its move is not applied. The API is **stateless**. Everything a decision needs is in the request, so any pod can answer any decision and the HPA can add pods mid-game (FR-D-12, NFR-04). Changing this contract follows the Build Plan rule for shared contracts: Dev A and Dev C together, with this appendix updated in the same PR.
+
+**Request.** A JSON object. Every field is required, and the service rejects a request with a missing field, a wrongly typed field, or **any field not listed here** (HTTP 422). That is how FR-G-04 is enforced.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `game_id` | string, 1–64 chars | For logging only |
+| `source` | `"human"` or `"bot"` | For logging only |
+| `bot_style` | bot style (Appendix B) or `null` | For logging only. `null` exactly when `source` is `human` |
+| `config_hash` | string, 16 lowercase hex characters | The game server's gameplay configuration fingerprint (see "Configuration check" below). Checked by the service, never used in a decision |
+| `tick` | integer ≥ 1 | The tick this decision is for |
+| `minotaur` | cell | The Minotaur's current cell. It must be walkable and outside every safe zone |
+| `idle_ticks` | integer ≥ 0 | How many consecutive ticks the Minotaur has not moved |
+| `sighting` | cell or `null` | The player's cell if the Minotaur and the player were in line of sight at the end of the previous tick (at game start, for tick 1). Otherwise `null` |
+| `noise` | cell or `null` | The player's cell at the end of the previous tick, if the player ran during that tick and the Minotaur heard it (FR-G-07). Otherwise `null`. Always `null` for tick 1 |
+| `memory` | object or `null` | The `memory` from this game's previous decision, passed back unchanged. `null` for tick 1 |
+
+What the request deliberately leaves out: the active exit (FR-G-04), and the player's position whenever it is not in `sighting` or `noise`. The game server computes `sighting` and `noise` with the same `mazecore` perception code that the game rules use, so the Minotaur perceives exactly what the rules say it can, and nothing more. The three logging-only fields label the `minotaur_decision` event (Appendix B) and must never influence a decision. The same request with different logging fields gets the same decision.
+
+**Response.** HTTP 200 with a JSON object:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `move` | direction or `null` | The Minotaur's move this tick. `null` means stand still |
+| `mode` | `"chase"`, `"hunt"` or `"patrol"` | Section 4.2 |
+| `predicted_exit` | exit id or `null` | The exit the Minotaur believes the player is heading for |
+| `exit_confidence` | number in [0, 1] or `null` | The model's probability for `predicted_exit`. `null` for the rule-based Minotaur |
+| `intercept_cell` | cell or `null` | The interception target (FR-M-02). `null` for the rule-based Minotaur |
+| `model_version` | string | What produced the decision (FR-M-05). `rule-based` for the rule-based Minotaur; `model-<build>` from Phase 4 |
+| `memory` | object, at most 4 KB as JSON | Opaque state for the next decision of this game |
+
+**The rule-based `predicted_exit`** is the "nearest exit" baseline (FR-M-18), computed only from what the Minotaur knows. The player's last known cell is the most recent `sighting` or `noise` cell of this game, however old. The prediction is the exit with the shortest walkable path from that cell, with ties going to the lowest exit id. It is `null` if the Minotaur has never seen or heard the player.
+
+**Memory.** The service owns the format. The game server stores each game's latest `memory` and sends it back on the next decision. It never reads it, edits it, or uses it for anything else. Because the fallback (FR-M-22) runs the same `mazecore` policy, a fallback decision reads and returns memory in the same format, and the hunt continues seamlessly across fallbacks. The memory carries a format version. A policy given a memory it does not recognise, for example during a rollout from another version, starts afresh as it would on tick 1, rather than failing.
+
+**Configuration check.** Both images bake in `config/game.yaml` and `levels/maze.json` (FR-D-24). During a rollout, a game pod of one build can call a minotaur pod of another.
+
+- **The fingerprint.** `config_hash` is the first 16 hexadecimal characters of the SHA-256 of the canonical JSON (keys sorted, no whitespace) of `{"config": <parsed config/game.yaml>, "level": <parsed levels/maze.json>}`. `mazecore` computes it once at startup, so comments and formatting do not change it.
+- **Mismatch.** The service compares the request's `config_hash` with its own. If they differ, it answers HTTP 409 and makes no decision, and the game server falls back with `reason: config_mismatch`.
+- **Effect.** A rollout that changes neither file never mismatches. One that does mismatches only while old and new pods overlap, and every such decision is made by the fallback with the game server's own configuration.
+- **Scope.** There is no other version negotiation.
+
+**Failures.** The game server enforces all of these. The service is never trusted:
+
+| What happens | Game server's response |
+|---|---|
+| No complete response within 50 ms of sending the request | Fallback decision, `fallback` event with `reason: deadline` |
+| HTTP 409: the service's `config_hash` differs | Fallback decision, `reason: config_mismatch` |
+| Connection error, any other non-2xx status, invalid JSON, a response that breaks the schema above, or a `memory` over 4 KB | Fallback decision, `reason: error` |
+| A `move` the rules reject: into a wall or a safe zone, or standing still past the anti-camping limit | Fallback decision, `reason: illegal_move` |
+
+**Last resort.** If the fallback itself fails, the game server logs an `error` event and moves the Minotaur to the first cell it may legally enter, trying up, right, down and left in that order. "Fails" means the fallback raises an error, or returns a move the rules reject.
+
+- This decision has `predicted_exit: null` and counts as a fallback decision.
+- A legal move always exists. The Minotaur stands either on a cell it entered by a legal move, and can step back, or on a start cell with a neighbour it may enter (FR-G-20).
+- If none is found all the same, the game ends as `abandoned`, and the server closes the connection with 1011.
+- The game server never applies an illegal move, and its tick loop never crashes on a decision.
+
+**Health.** `GET /health` returns `{"status": "ok", "service": "minotaur", "build": "<build>", "model_version": "<version>", "config_hash": "<hash>"}`. It is not logged as an `http_request` (Appendix B).
+
+Example, a decision for tick 42 while the player is in sight:
+
+```json
+{"game_id": "9f1c2a7e", "source": "bot", "bot_style": "exit_rusher",
+ "config_hash": "3b9e0c1d52a7f468", "tick": 42,
+ "minotaur": [15, 9], "idle_ticks": 0, "sighting": [15, 13], "noise": null,
+ "memory": {"v": 1, "patrol_index": 2, "last_known": [15, 11], "last_known_tick": 39}}
+```
+
+```json
+{"move": "down", "mode": "chase", "predicted_exit": 0, "exit_confidence": null,
+ "intercept_cell": null, "model_version": "rule-based",
+ "memory": {"v": 1, "patrol_index": 2, "last_known": [15, 13], "last_known_tick": 42}}
+```
+
+The memory shown is only an illustration of an opaque object. Its contents are not part of this contract.
+
+### Appendix E — Game WebSocket protocol (FR-G-12)
+
+Browsers and sim bots play through the same protocol. Bots have no special messages; the only difference is `bot_style` in `start`. The endpoint is `/ws` on the game service: through the Ingress on the cluster, and through the frontend's nginx under Docker Compose.
+
+- Every frame is a text frame holding one JSON object with a `type` field.
+- One connection plays one game. After the game ends, the server closes the connection, and a new game opens a new connection.
+- The server is authoritative (Section 2.4). The client sends only the keys the player is holding, and never positions or outcomes.
+
+**Client → server.**
+
+| `type` | Fields | Rules |
+|---|---|---|
+| `start` | `nickname`: 1–20 characters of letters, digits, space, `_` or `-`, with surrounding spaces trimmed. `bot_style`: a bot style (Appendix B), or `null` or absent for a human | Must be the first message, and is sent exactly once. A human game has `source: human`, a game with a `bot_style` has `source: bot` (FR-M-17) |
+| `input` | `direction`: a direction or `null`. `running`: boolean (Shift) | The keys the player is holding now. The input is kept until the next `input` and is applied from the next tick |
+
+**Applying input at a tick.** The server applies the held `direction` and `running` once per tick (FR-G-06). A tap is a direction that was received since the previous tick but has already been released. It is applied once, at that tick, with the `running` value it was sent with, so a key press shorter than a tick is never lost. Further messages within a tick only update the held state. The player moves at most once per tick.
+
+**Protocol violations** (NFR-09) are:
+
+- a frame over 1 KB, or invalid JSON;
+- an unknown `type`, or a missing, extra or invalid field;
+- `input` before `start`, or a second `start`;
+- flooding: more than 100 messages in any one-second window.
+
+The server answers a violation with an `error` message and closes the connection with code 1008. A game in progress then ends as `abandoned` (FR-G-19).
+
+**Input rate.** Up to 20 messages in any one-second window are handled as described above. Beyond that, further `input` messages in the window are coalesced. Each one still replaces the held state, so the latest keys always count, but none of them registers a tap. Fast key tapping therefore never ends a game. Only flooding does.
+
+**Server → client.**
+
+| `type` | When | Fields |
+|---|---|---|
+| `welcome` | Once, after a valid `start` and before tick 1 | `game_id`; `build` (the game server's build number); `model_version`; `tick_rate`; `max_ticks` (FR-G-18); `maze` (`width`, `height`, `grid` exactly as in `levels/maze.json`); `exits` (`[{"id", "cell"}]`); `active_exit`; `safe_zones` (a list indexed by exit id, each a list of cells); `player` (the start cell); `minotaur` (its cell if in line of sight, otherwise `null`) |
+| `state` | Once per tick, after the tick is applied: 10 per second (FR-G-12) | `tick`; `elapsed_s` (`tick / tick_rate`); `player`; `running`; `minotaur` (its cell if the two are in line of sight at the end of the tick, otherwise `null`: the same value as the `step` event's `minotaur_seen`) |
+| `end` | Once, after the final `state` | `result` (as `game_end`); `tick`; `duration_s`; `exit_used`; `catch_cell` (`null` unless caught). Then the server closes with code 1000 |
+| `error` | On a protocol violation or a server fault | `message`. Then the server closes with code 1008 (violation) or 1011 (server fault) |
+
+**Shutdown (FR-D-18).** When the game server is told to stop, it stops accepting new games. A `start` it receives from then on is refused: the server sends an `error` and closes with code 1013 (try again later), and no game is created. Games already in progress continue to their normal end and close with 1000 as usual. Only a game still in progress when the process must exit ends as `abandoned` (FR-G-19), and the server closes it with code 1001. With `game.max_duration_seconds` inside the grace period (FR-G-18), that happens only if the pod is killed early.
+
+**Never sent to a client:** the Minotaur's position while it is out of line of sight (FR-G-13), its `mode`, its `memory`, and its predictions. The client draws exactly what the player is entitled to see. A cheating client or a bot learns nothing more by reading the messages.
+
+**Version labels (FR-G-14).**
+
+- **Build label.** The frontend page carries its build number in the HTML, in the element `id="build"`, baked into the frontend image. `welcome.build` is the game server's build. One deploy ships both at the same build number, so the two must match.
+- **Model label.** `welcome.model_version` is the model version the game server last received from the minotaur service, from `/health` at startup and then from each decision. If the service has not answered since the game server started, every decision comes from the rule-based fallback, and the label is `rule-based`.
+
+**HTTP companion.** `GET /api/info` on the game service returns `{"service": "game", "build": "<build>", "commit": "<commit>", "model_version": "<version>"}`. It lets the post-deploy smoke test (Section 6.2 step 12) check that the game server, and not only the page, runs the new build. Every request to it is logged as an `http_request`.

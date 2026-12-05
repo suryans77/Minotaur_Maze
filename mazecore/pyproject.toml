@@ -1,0 +1,37 @@
+[project]
+name = "mazecore"
+version = "0.1.0"
+description = "Minotaur Maze shared core: level, rule primitives, perception, rule-based Minotaur, event envelope"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "pydantic>=2.9",  # the Appendix D decision API schema (already in game and minotaur via FastAPI)
+    "pyyaml>=6.0",  # config/game.yaml
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
+
+# A real package, so game/, minotaur/ and simbots/ can depend on it through a
+# path dependency (SRS Appendix A). It is installed editable: the code stays at
+# <repo>/mazecore, so maze.py still finds levels/ and config/ beside it.
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["mazecore"]
+
+[tool.pytest.ini_options]
+testpaths = ["test"]
+pythonpath = ["."]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

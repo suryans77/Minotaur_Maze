@@ -92,6 +92,9 @@ services:
       # 0.0.0.0: the Beats input has no authentication. See elk/README.md for how
       # pods are expected to reach it.
       - "127.0.0.1:5044:5044"
+      # HTTP input for pipeline events (app_deployed), posted by the Jenkins
+      # deploy stage on this host (SRS §8.1 step 1). Localhost only, like 5044.
+      - "127.0.0.1:8095:8095"
     networks:
       - elk
     deploy:

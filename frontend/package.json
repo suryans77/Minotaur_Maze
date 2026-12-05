@@ -1,0 +1,9 @@
+{
+  "name": "minotaur-maze-frontend",
+  "private": true,
+  "type": "module",
+  "description": "Static canvas client; no build step and no npm dependencies. Tests: npm test",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

@@ -1,0 +1,96 @@
+# The whole application under Docker Compose (Build Plan, Phase 2): frontend,
+# game and minotaur, plus the sim bots on demand. The ELK stack is a separate
+# project (docker-compose.elk.yml) and is not needed to play.
+#
+#   docker compose up -d --build --wait                 # play at http://localhost:8090/
+#   docker compose --profile bots run --rm simbots      # one game per bot style
+#   docker compose --profile bots run --rm simbots --games-per-style 25 --concurrency 8
+#   docker compose down
+#
+# The pipeline's integration stage runs the images it has just built:
+#   TAG=<build> IMAGE_PREFIX=<namespace> FRONTEND_PUBLISH=127.0.0.1: \
+#     docker compose -p minotaur-ci-<build> up -d --no-build --wait
+#
+# Images bake in levels/ and config/game.yaml (FR-D-24): nothing is mounted.
+
+name: minotaur-app
+
+x-hardened: &hardened
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  minotaur:
+    <<: *hardened
+    image: ${IMAGE_PREFIX:-minotaur-maze}/minotaur:${TAG:-dev}
+    build:
+      context: .
+      dockerfile: minotaur/Dockerfile
+      args:
+        BUILD_NUMBER: ${TAG:-dev}
+    deploy:
+      resources:
+        limits:
+          memory: 192m
+
+  game:
+    <<: *hardened
+    image: ${IMAGE_PREFIX:-minotaur-maze}/game:${TAG:-dev}
+    build:
+      context: .
+      dockerfile: game/Dockerfile
+      args:
+        BUILD_NUMBER: ${TAG:-dev}
+    environment:
+      MINOTAUR_URL: http://minotaur:8000
+    # Like the pod's grace period: room for games in progress to end (FR-D-18).
+    stop_grace_period: 60s
+    depends_on:
+      minotaur:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
+  frontend:
+    <<: *hardened
+    image: ${IMAGE_PREFIX:-minotaur-maze}/frontend:${TAG:-dev}
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        BUILD_NUMBER: ${TAG:-dev}
+    ports:
+      # Localhost only (D6). 8080 and 8081 are Jenkins and the Ingress forward.
+      - "${FRONTEND_PUBLISH:-127.0.0.1:8090}:8080"
+    depends_on:
+      game:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 64m
+
+  simbots:
+    image: ${IMAGE_PREFIX:-minotaur-maze}/simbots:${TAG:-dev}
+    build:
+      context: .
+      dockerfile: simbots/Dockerfile
+    profiles: [bots]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Through the frontend's nginx, exactly as a browser connects.
+    command: ["--url", "ws://frontend:8080/ws", "--games-per-style", "1", "--require-complete"]
+    depends_on:
+      frontend:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 128m

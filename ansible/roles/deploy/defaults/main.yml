@@ -10,6 +10,8 @@ deploy_services:
     placeholder: minotaur-maze/game
   - name: minotaur
     placeholder: minotaur-maze/minotaur
+  - name: frontend
+    placeholder: minotaur-maze/frontend
 
 deploy_manifests_dir: "{{ repo_root }}/k8s"
 deploy_rollout_timeout: 180s

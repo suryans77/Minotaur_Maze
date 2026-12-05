@@ -18,21 +18,21 @@ from a start at least 20 moves, 10 turns and 5 junctions; 10 start cells):
 
 | | |
 |---|---|
-| Grid | 35 × 35 cells, a 17 × 17 room lattice |
-| Exits | 3, at `[17, 1]` (north), `[1, 27]` (west), `[33, 27]` (east) |
-| Braid ratio | 15.23 % (39 of 256 walls removed) |
-| Safe zones | 5, 7 and 5 cells |
-| Junctions | 71 of 616 walkable cells |
-| Eligible start cells | 37 |
+| Grid | 25 × 25 cells, a 12 × 12 room lattice |
+| Exits | 3, at `[11, 1]` (north), `[1, 19]` (west), `[23, 19]` (east) |
+| Braid ratio | 15.70 % (19 of 121 walls removed) |
+| Safe zones | 7, 5 and 5 cells |
+| Junctions | 35 of 306 walkable cells |
+| Eligible start cells | 15 |
 | Start cells | 10, labelled A–J in the viewer |
-| Easiest way out of any start | at least 31 moves, 10 turns and 5 junctions |
-| Generator seed | 818 |
+| Easiest way out of any start | at least 27 moves, 10 turns and 5 junctions |
+| Generator seed | 1048 |
 
-Validate it from `game/`:
+Validate it from `mazecore/`:
 
 ```sh
-uv run python -m app.maze                      # prints the measured properties; exit status 0/1
-uv run python -m app.maze --config other.yaml  # the same maze under other settings
+uv run python -m mazecore.maze                      # prints the measured properties; exit status 0/1
+uv run python -m mazecore.maze --config other.yaml  # the same maze under other settings
 uv run pytest test/test_level.py test/test_level_validation.py test/test_settings.py
 ```
 
@@ -107,16 +107,16 @@ later phases and are ignored by the level loader.
 
 ## Definitions and checks
 
-All checks live in [`game/app/maze.py`](../game/app/maze.py). The graph
-algorithms are in [`game/app/graph.py`](../game/app/graph.py).
+All checks live in [`mazecore/mazecore/maze.py`](../mazecore/mazecore/maze.py). The graph
+algorithms are in [`mazecore/mazecore/graph.py`](../mazecore/mazecore/graph.py).
 
 ### Size: FR-G-01, at least 25 × 25
 
 The grid must be at least 25 × 25 **cells**, which is how this level reads
-FR-G-01's "a grid of at least 25×25". The level is 35 × 35 cells, a
-17 × 17 room lattice. (The floor used to be a 25 × 25 room lattice, a
-51 × 51-cell grid, which met the requirement under either reading. The team
-chose a smaller maze.)
+FR-G-01's "a grid of at least 25×25". The level is 25 × 25 cells, a
+12 × 12 room lattice, the minimum. (It was 35 × 35 until the first playtest;
+before that the floor was a 25 × 25 room lattice, a 51 × 51-cell grid. The team
+chose a smaller maze each time.)
 
 ### Braid ratio: FR-G-01, 10–20 % of walls removed
 
@@ -237,7 +237,7 @@ endpoint rule, not over one chosen route:
   route to an exit must be at least `min_route_decisions`.
 
 Both are exact 0-1 breadth-first searches in
-[`game/app/graph.py`](../game/app/graph.py) (`fewest_turns`,
+[`mazecore/mazecore/graph.py`](../mazecore/mazecore/graph.py) (`fewest_turns`,
 `fewest_marked`), with no length cutoff. They minimise over walks. That gives
 the same answer as over simple paths, because cutting a loop out of a walk
 never adds a junction and never adds a turn: a loop must turn at least once
@@ -285,12 +285,12 @@ the level is rejected (`start-count`).
 ## Regenerating
 
 The maze is deterministic.
-[`game/tools/generate_maze.py`](../game/tools/generate_maze.py) rebuilds it
+[`mazecore/tools/generate_maze.py`](../mazecore/tools/generate_maze.py) rebuilds it
 byte for byte from the seed recorded in the file, and a test fails if the
 file and the generator ever disagree.
 
 ```sh
-cd game
+cd mazecore
 uv run python -m tools.generate_maze --check   # verify the committed file against its seed
 uv run python -m tools.generate_maze           # search seeds from 816 and rewrite the file
 ```
@@ -302,12 +302,12 @@ no biconnected component. Last, it opens random walls until the ratio
 reaches 15 %, the middle of the band. It places the exits and keeps the
 first seed from 816 upward whose level, derived with the settings in
 `config/game.yaml`, passes the full validator, including the route-complexity
-rules. Seed 818 is the first to pass. Seeds 816 and 817 make valid mazes,
-but fewer than 10 of their cells have no straightforward way out.
+rules. Seed 1048 is the first to pass on the 12 × 12 lattice. Earlier seeds
+do not pass the full validator.
 
 `--check` uses only the recorded seed, not the settings, so changing a
 setting never makes it fail. If a settings change makes the current maze
-invalid, `python -m app.maze` and the tests fail instead.
+invalid, `python -m mazecore.maze` and the tests fail instead.
 
 Changing the maze changes the game for every model and every Kibana chart
 (SRS §8.2 catch heatmap), so treat it like a contract.

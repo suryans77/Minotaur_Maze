@@ -7,10 +7,11 @@ import json
 import re
 
 import pytest
+from fakes import FailingDecider
 from fastapi.testclient import TestClient
+from mazecore.buildinfo import BuildInfo
+from mazecore.eventlog import EventLog
 
-from app.buildinfo import BuildInfo
-from app.eventlog import EventLog
 from app.main import create_app
 from app.placeholder import PLACEHOLDER_TEXT, render_page
 
@@ -75,7 +76,8 @@ def test_app_reads_build_number_from_environment(monkeypatch):
 
 def test_unhandled_request_error_is_logged_as_error_event():
     out = io.StringIO()
-    app = create_app(info=INFO, events=EventLog("game", INFO, out))
+    # A reachable minotaur service, so startup logs no error of its own (test_decider.py).
+    app = create_app(info=INFO, events=EventLog("game", INFO, out), decider=FailingDecider())
 
     @app.get("/boom")
     async def boom():

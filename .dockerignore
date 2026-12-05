@@ -1,11 +1,15 @@
-# Build context for game/Dockerfile and minotaur/Dockerfile is the repo root.
+# Build context for every Dockerfile is the repo root.
 # Allow-list: send only what images need, so .env, .git, the PDFs, ELK data and
 # local virtualenvs can never end up in an image layer (NFR-07).
 *
+!mazecore/
 !game/
 !minotaur/
+!simbots/
+!frontend/
 !levels/
 !config/
+!k8s/game.yaml
 
 **/.venv
 **/__pycache__
@@ -13,3 +17,4 @@
 **/.pytest_cache
 **/.ruff_cache
 **/Dockerfile
+frontend/maze-viewer

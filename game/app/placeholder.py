@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from html import escape
 
-from app.buildinfo import BuildInfo
+from mazecore.buildinfo import BuildInfo
 
 PLACEHOLDER_TEXT = "Minotaur Maze is under construction — deployed by Jenkins."
 

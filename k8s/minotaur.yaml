@@ -1,5 +1,6 @@
-# minotaur: the Minotaur service. In Phase 1 it is an empty shell with only
-# /health, deployed so the pipeline builds, pushes and rolls it out with game.
+# minotaur: the Minotaur decision service (SRS Appendix D): stateless
+# POST /decide, rule-based until Phase 4. The game reaches it through this
+# Service (load balancer 2) at http://minotaur.
 #
 # Image placeholder and replica count: see k8s/game.yaml. The HPA on this
 # Deployment (FR-D-12) arrives in Phase 4. Internal only: no Ingress route.

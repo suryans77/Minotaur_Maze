@@ -5,13 +5,14 @@ description = "Minotaur Maze game server: authoritative rules and WebSocket endp
 requires-python = ">=3.11,<3.12"
 dependencies = [
     "fastapi>=0.115",
+    "httpx2>=2.16",  # async client for the minotaur decision API; also starlette.testclient's
+    "mazecore",  # shared core (SRS Appendix A), path dependency below
     "pyyaml>=6.0",  # config/game.yaml
     "uvicorn[standard]>=0.32",
 ]
 
 [dependency-groups]
 dev = [
-    "httpx2>=2.16",  # required by starlette.testclient (plain httpx is deprecated there)
     "pytest>=8.3",
     "ruff>=0.8",
     "websockets>=13",  # real-server WebSocket test client (also pulled in by uvicorn[standard])
@@ -19,6 +20,9 @@ dev = [
 
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+mazecore = { path = "../mazecore", editable = true }
 
 [tool.pytest.ini_options]
 testpaths = ["test"]

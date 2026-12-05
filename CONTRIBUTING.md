@@ -66,16 +66,18 @@ because dashboards, training data and every model depend on them.
 
 ## Before opening a PR
 
-For `game/`:
+For each Python project touched (`mazecore/`, `game/`, `minotaur/`, `simbots/`):
 
 ```sh
-cd game
+cd <project>
 uv sync
 uv run pytest
 uv run ruff check . && uv run ruff format --check .
 ```
 
-Other services add their own commands here as they are created.
+For `frontend/`: `node --test frontend/test/*.test.mjs`. Every project also has a
+Dockerfile `test` stage, which is what the pipeline runs:
+`docker build --target test -f <project>/Dockerfile .`
 
 Never commit secrets. `.env` is git-ignored; real values belong in
 `.env` locally, in Ansible Vault (`ansible/group_vars/all/vault.yml`), or in
