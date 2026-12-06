@@ -4,7 +4,8 @@
 #
 #   docker compose up -d --build --wait                 # play at http://localhost:8090/
 #   docker compose --profile bots run --rm simbots      # one game per bot style
-#   docker compose --profile bots run --rm simbots --games-per-style 25 --concurrency 8
+#   docker compose --profile bots run --rm simbots --url ws://frontend:8080/ws --games-per-style 25 --concurrency 8
+#   (arguments replace the default command, so --url must be given again)
 #   docker compose down
 #
 # The pipeline's integration stage runs the images it has just built:

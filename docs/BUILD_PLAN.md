@@ -112,7 +112,7 @@ Each phase ends in an exit gate: a short list of things the whole team can see w
 
 - [ ] Two classmates can play the level through the Ingress on the cluster
 - [ ] The pipeline integration test runs 4 bots to the end of a game on every push
-- [ ] Every event type in SRS Appendix B arrives in Elasticsearch
+- [ ] Every event type in SRS Appendix B arrives in Elasticsearch, except `model_trained` and `model_deployed`: the model pipeline emits those, so they are deferred to the Phase 4 gate
 - [ ] The level-solvability test passes from every valid start cell
 - [ ] The four bots have visibly different catch rates against the rule-based Minotaur
 

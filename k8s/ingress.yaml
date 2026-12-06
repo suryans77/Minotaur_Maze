@@ -19,6 +19,10 @@ metadata:
     nginx.ingress.kubernetes.io/affinity: cookie
     nginx.ingress.kubernetes.io/session-cookie-name: minotaur-game
     nginx.ingress.kubernetes.io/session-cookie-max-age: "3600"
+    # One cookie for both routes. Without this, ingress-nginx scopes the
+    # cookie to each location (Path=/api, Path=/ws), so /api and /ws could
+    # stick to different pods.
+    nginx.ingress.kubernetes.io/session-cookie-path: "/"
     # A game lasts at most game.max_duration_seconds; never cut a WebSocket
     # for being quiet (the default is 60 s).
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"

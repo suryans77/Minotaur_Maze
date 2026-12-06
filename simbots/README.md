@@ -17,6 +17,8 @@ uv run python -m simbots.run --url ws://localhost:8090/ws --games-per-style 25 -
 uv run pytest && uv run ruff check .
 ```
 
-Under Compose: `docker compose --profile bots run --rm simbots --games-per-style 25`.
+Under Compose:
+`docker compose --profile bots run --rm simbots --url ws://frontend:8080/ws --games-per-style 25`.
+Arguments replace the default command, so `--url` must be given again.
 The pipeline's integration test runs one game per style and requires every one
 to complete (`--require-complete`).
