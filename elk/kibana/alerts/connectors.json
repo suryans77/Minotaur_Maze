@@ -1,0 +1,20 @@
+[
+  {
+    "id": "ad84b3da-13b5-4e59-84ed-6ac79775d31a",
+    "name": "Minotaur alerts index",
+    "connector_type_id": ".index",
+    "config": {
+      "index": "minotaur-alerts",
+      "refresh": true,
+      "executionTimeField": "@timestamp"
+    },
+    "secrets": {}
+  },
+  {
+    "id": "667c0d71-39cf-46bc-8017-72fa15ea1889",
+    "name": "Minotaur alerts server log",
+    "connector_type_id": ".server-log",
+    "config": {},
+    "secrets": {}
+  }
+]

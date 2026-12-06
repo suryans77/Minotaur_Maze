@@ -1,0 +1,159 @@
+// Minotaur Maze bot dataset job (Build Plan, Phase 3). Started by hand,
+// never by a push: it has no triggers, and the app Jenkinsfile never runs it.
+//
+//   scale game-datagen up -> build the datagen image -> play the games in
+//   batches -> verify every game in Elasticsearch -> scale game-datagen to 0
+//   -> archive the run manifest
+//
+// Set it up as a second Pipeline job ("minotaur-datagen") on the same
+// repository with Script Path `Jenkinsfile.datagen`, and add a Secret text
+// credential `elastic-password` holding the elastic user's password.
+//
+// game-datagen is a second game server (k8s/datagen.yaml) running the
+// deployed build's image with GAME_TIME_SCALE=4. Players never reach it and
+// it is scaled back to 0 whatever happens, so the human-playable deployment is
+// untouched. Decisions still go to the real minotaur Service, so concurrency
+// is kept low and the generator waits whenever Elasticsearch is under pressure.
+//
+// Runs resume: run the job again with the same RUN_ID and the same plan, and
+// only the games that are missing are played (datasets/runs/<RUN_ID>.json in
+// this job's workspace). Every game is validated; the job fails if any game
+// is incomplete or invalid. Aimless styles (right_turner, random_walker) are
+// tagged as such and never used for training (simbots/simbots/dataset.py).
+
+pipeline {
+    agent any
+
+    parameters {
+        string(name: 'RUN_ID', defaultValue: '', description: 'Run id, e.g. p3-purposeful-2. Reuse one to resume it.')
+        choice(name: 'STYLES', choices: ['exit_rusher,backtracker', 'right_turner,random_walker'],
+               description: 'Purposeful (training) or aimless (comparison only) bot styles')
+        string(name: 'GAMES_PER_STYLE', defaultValue: '160', description: 'Games per style')
+        string(name: 'SEED', defaultValue: '10000', description: 'First seed; job i uses SEED + i')
+        string(name: 'BATCH_SIZE', defaultValue: '40', description: 'Games per batch')
+        string(name: 'CONCURRENCY', defaultValue: '3', description: 'Games at once (keep it low)')
+        string(name: 'MAX_BATCHES', defaultValue: '0', description: 'Stop after this many batches (0: all)')
+        string(name: 'ES_URL', defaultValue: 'http://host.docker.internal:9200',
+               description: 'Elasticsearch as seen from a container on the minikube network')
+    }
+
+    options {
+        skipDefaultCheckout()          // checked out after the parameters are checked
+        disableConcurrentBuilds()
+        timestamps()
+        timeout(time: 180, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+    }
+
+    environment {
+        NAMESPACE     = 'minotaur'
+        DATAGEN_IMAGE = "minotaur-datagen:${env.BUILD_NUMBER}"
+        NODE_PORT     = '30800'
+        TIME_SCALE    = '4'
+        BUILDKIT_PROGRESS = 'plain'
+    }
+
+    stages {
+        stage('Check parameters') {
+            steps {
+                sh '''
+                    set -eu
+                    echo "$RUN_ID" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' \
+                      || { echo "RUN_ID must be 1-64 letters, digits, . _ -"; exit 1; }
+                    for value in "$GAMES_PER_STYLE" "$SEED" "$BATCH_SIZE" "$CONCURRENCY" "$MAX_BATCHES"; do
+                        echo "$value" | grep -Eq '^[0-9]+$' || { echo "not a number: $value"; exit 1; }
+                    done
+                    [ "$CONCURRENCY" -ge 1 ] && [ "$CONCURRENCY" -le 6 ] \
+                      || { echo "CONCURRENCY must be 1-6"; exit 1; }
+                '''
+            }
+        }
+
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Start game-datagen') {
+            steps {
+                sh '''
+                    set -eu
+                    sudo -n /usr/local/sbin/sync-minikube-kubeconfig
+                    image=$(kubectl -n "$NAMESPACE" get deployment/game-datagen \
+                      -o jsonpath='{.spec.template.spec.containers[0].image}')
+                    echo "game-datagen runs $image"
+                    kubectl -n "$NAMESPACE" scale deployment/game-datagen --replicas=1
+                    kubectl -n "$NAMESPACE" rollout status deployment/game-datagen --timeout=180s
+                '''
+                script {
+                    env.GAME_IMAGE = sh(returnStdout: true, script: '''
+                        kubectl -n "$NAMESPACE" get deployment/game-datagen \
+                          -o jsonpath='{.spec.template.spec.containers[0].image}'
+                    ''').trim()
+                    env.NODE_IP = sh(returnStdout: true, script: '''
+                        kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}'
+                    ''').trim()
+                }
+            }
+        }
+
+        stage('Build datagen image') {
+            steps {
+                sh 'docker build -f simbots/Dockerfile --target datagen -t "$DATAGEN_IMAGE" .'
+            }
+        }
+
+        // The container joins the Docker network Minikube runs on, one hop
+        // from the NodePort, so the bots' keys reach the accelerated game in
+        // time; any late key is counted and makes the game invalid.
+        stage('Play') {
+            steps {
+                withCredentials([string(credentialsId: 'elastic-password', variable: 'ELASTIC_PASSWORD')]) {
+                    sh '''
+                        set -eu
+                        mkdir -p datasets/runs
+                        docker run --rm --network minikube --user "$(id -u):$(id -g)" \
+                          -v "$WORKSPACE/datasets/runs:/opt/minotaur/datasets/runs" \
+                          -e ELASTIC_PASSWORD -e ES_URL="$ES_URL" "$DATAGEN_IMAGE" \
+                          play --run-id "$RUN_ID" --url "ws://$NODE_IP:$NODE_PORT/ws" \
+                          --styles "$STYLES" --games-per-style "$GAMES_PER_STYLE" --seed "$SEED" \
+                          --batch-size "$BATCH_SIZE" --concurrency "$CONCURRENCY" --pause 5 \
+                          --max-batches "$MAX_BATCHES" --time-scale "$TIME_SCALE" \
+                          --target "game-datagen $GAME_IMAGE (GAME_TIME_SCALE=$TIME_SCALE), Jenkins $JOB_NAME #$BUILD_NUMBER" \
+                          --es-url "$ES_URL"
+                    '''
+                }
+            }
+        }
+
+        stage('Verify in Elasticsearch') {
+            steps {
+                withCredentials([string(credentialsId: 'elastic-password', variable: 'ELASTIC_PASSWORD')]) {
+                    sh '''
+                        set -eu
+                        docker run --rm --network minikube --user "$(id -u):$(id -g)" \
+                          -v "$WORKSPACE/datasets/runs:/opt/minotaur/datasets/runs" \
+                          -e ELASTIC_PASSWORD -e ES_URL="$ES_URL" "$DATAGEN_IMAGE" \
+                          verify --run-id "$RUN_ID" --wait 180
+                        docker run --rm --user "$(id -u):$(id -g)" \
+                          -v "$WORKSPACE/datasets/runs:/opt/minotaur/datasets/runs" \
+                          "$DATAGEN_IMAGE" report --run-id "$RUN_ID"
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            // Scaled back down whatever happened; the next app deploy would
+            // also reset it to the manifest's replicas: 0.
+            sh '''
+                kubectl -n "$NAMESPACE" scale deployment/game-datagen --replicas=0 || true
+                docker image rm "$DATAGEN_IMAGE" >/dev/null 2>&1 || true
+            '''
+            archiveArtifacts artifacts: 'datasets/runs/*.json', allowEmptyArchive: true, fingerprint: true
+        }
+    }
+}

@@ -34,9 +34,27 @@ FROM deps AS test
 RUN uv sync --frozen --no-install-project
 COPY levels/ /opt/minotaur/levels/
 COPY config/ /opt/minotaur/config/
+COPY datasets/exclusions.json /opt/minotaur/datasets/exclusions.json
 COPY simbots/ ./
 RUN uv run --frozen --no-sync pytest -q -p no:cacheprovider \
  && uv run --frozen --no-sync ruff check --no-cache .
+
+# The dataset generator (simbots.datagen, Build Plan Phase 3; Jenkinsfile.datagen).
+# It validates games against the level, so it carries levels/ and config/.
+# Mount the checkout's datasets/ at /opt/minotaur/datasets for the manifests
+# and the exclusion list, and run it with --user so they stay yours:
+#
+#   docker build -f simbots/Dockerfile --target datagen -t minotaur-datagen .
+#   docker run --rm --network minikube --user "$(id -u):$(id -g)" \
+#     -v "$PWD/datasets:/opt/minotaur/datasets" -e ELASTIC_PASSWORD \
+#     -e ES_URL=http://host.docker.internal:9200 minotaur-datagen play ...
+FROM deps AS datagen
+COPY levels/ /opt/minotaur/levels/
+COPY config/ /opt/minotaur/config/
+COPY datasets/exclusions.json /opt/minotaur/datasets/exclusions.json
+COPY simbots/simbots ./simbots
+ENV PATH=/opt/minotaur/simbots/.venv/bin:$PATH
+ENTRYPOINT ["python", "-m", "simbots.datagen"]
 
 FROM ${PYTHON_IMAGE} AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \

@@ -1,0 +1,15 @@
+{
+  "index_patterns": [
+    "minotaur-ai-*"
+  ],
+  "priority": 200,
+  "composed_of": [
+    "minotaur-settings",
+    "minotaur-events-mappings"
+  ],
+  "_meta": {
+    "family": "ai",
+    "description": "minotaur-ai-YYYY.MM.dd, one index per day: minotaur_decision, prediction_outcome and fallback (and the minotaur service's http_request and error): the Platform and Minotaur model dashboards. Logstash routes events here (elk/logstash/pipeline/logstash.conf).",
+    "managed_by": "ansible/roles/elk"
+  }
+}

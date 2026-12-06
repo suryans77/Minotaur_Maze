@@ -5,8 +5,9 @@ Minikube). They reuse what Phase 0 set up and install nothing new.
 
 | Playbook | Runs | Who runs it |
 |---|---|---|
-| `site.yml` | `common`, `docker`, `k8s_cluster`, then `deploy` if `build_number` is given | You, once and after machine changes. Needs the sudo password (`-K`) |
+| `site.yml` | `common`, `docker`, `k8s_cluster`, `elk`, then `deploy` if `build_number` is given | You, once and after machine changes. Needs the sudo password (`-K`) |
 | `deploy.yml` | `deploy` only (FR-D-08) | The Jenkins pipeline, on every build. No sudo password |
+| `elk.yml` | `elk` only | You, after changing anything in `elk/`. No sudo password |
 
 ```bash
 # Provision (from the repository root)
@@ -34,6 +35,7 @@ classic sudo (package `sudo`) and prints the prompt unchanged. The system-wide
 | `common` | Checks Linux with systemd, the required commands, and the checkout | No |
 | `docker` | Checks the Docker Desktop engine answers for the current user | No |
 | `k8s_cluster` | Checks Minikube and its addons; refreshes the Jenkins kubeconfig; runs the ingress port-forward under systemd; applies Filebeat | Enables a missing addon; installs one systemd unit; applies `k8s/filebeat.yaml` |
+| `elk` | Applies `elk/elasticsearch/` (30-day lifecycle policy, component and index templates) and attaches the policy to the existing `minotaur-*` indices; imports `elk/kibana/*.ndjson`; creates or updates the connectors and rules in `elk/kibana/alerts/`. Reads `ELASTIC_PASSWORD` from the environment or `.env` | Elasticsearch and Kibana settings and saved objects, only where they differ from Git. Never deletes an index or a document |
 | `deploy` | Applies `k8s/` with both images pinned to `<dockerhub_namespace>/<service>:<build_number>`, waits for both rollouts, checks the running images | Kubernetes objects in namespace `minotaur` |
 
 `k8s_cluster` parts can be run on their own with tags: `minikube`,
@@ -41,8 +43,16 @@ classic sudo (package `sudo`) and prints the prompt unchanged. The system-wide
 `--tags filebeat` re-applies Filebeat, and
 `--skip-tags jenkins_kubeconfig,ingress_forward` runs without sudo.
 
+`elk` parts run on their own with tags: `elk_es`, `elk_kibana`, `elk_alerts`.
+A second run reports `changed=0`: every object has a fixed name or id and is
+compared with what is live before anything is written. Saved objects are
+imported with `overwrite=true` under fixed ids, so re-importing never
+duplicates a dashboard; `python3 elk/kibana/check_kibana.py` checks that
+Kibana matches Git. In `site.yml`, `--skip-tags elk` skips the role while ELK
+is stopped.
+
 Still to come (FR-D-07): `secrets` (with the vault file in
-`group_vars/all/vault.yml`), `elk` and `jenkins`.
+`group_vars/all/vault.yml`) and `jenkins`.
 
 ## Variables
 

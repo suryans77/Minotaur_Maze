@@ -14,3 +14,5 @@ resources:
   - minotaur.yaml
   - frontend.yaml
   - ingress.yaml
+  # Scaled to 0; the dataset generator scales it up (Build Plan, Phase 3).
+  - datagen.yaml

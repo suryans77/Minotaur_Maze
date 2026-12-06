@@ -1,0 +1,36 @@
+# The elk role configures the running ELK stack (docker-compose.elk.yml); it
+# does not start or stop the containers. Everything it applies lives in Git:
+#
+#   elk/elasticsearch/   lifecycle policy, component and index templates
+#   elk/kibana/*.ndjson  saved objects: data views, visualizations, dashboards
+#   elk/kibana/alerts/   the index connector and the alert rules
+#
+# Both stacks publish on 127.0.0.1 only (elk/README.md).
+elk_es_url: http://localhost:9200
+elk_kibana_url: http://localhost:5601
+elk_user: elastic
+# The elastic password: ELASTIC_PASSWORD from the environment, else from the
+# repository's .env (git-ignored). The secrets role replaces this in Phase 5.
+elk_env_file: "{{ repo_root }}/.env"
+
+elk_config_dir: "{{ repo_root }}/elk/elasticsearch"
+elk_saved_objects_dir: "{{ repo_root }}/elk/kibana"
+elk_alerts_dir: "{{ repo_root }}/elk/kibana/alerts"
+
+elk_ilm_policy: minotaur-30d
+elk_component_templates:
+  - minotaur-settings
+  - minotaur-events-mappings
+elk_index_templates:
+  - minotaur-game
+  - minotaur-ai
+  - minotaur-pipeline
+  - minotaur-alerts
+# Daily event indices that existed before the templates: the policy is
+# attached to them and the template's field mappings added (never changed;
+# their shapes already match), so they age out like new ones.
+elk_event_indices: minotaur-game-*,minotaur-ai-*,minotaur-pipeline-*
+
+# Set to false to configure Elasticsearch only, e.g. while Kibana is stopped
+# to save memory (SRS 7.1).
+elk_configure_kibana: true

@@ -130,10 +130,13 @@ Each phase ends in an exit gate: a short list of things the whole team can see w
 
 **Exit gate:**
 
-- [ ] At least 300 purposeful bot games stored, tagged `source: bot` with `bot_style`
-- [ ] Aimless-bot games stored and clearly separable by query, so they can be excluded from training
-- [ ] Three dashboards load from saved objects in Git
-- [ ] The catch heatmap shows a visible pattern rather than uniform noise
+- [x] At least 300 purposeful bot games stored, tagged `source: bot` with `bot_style`
+- [x] Aimless-bot games stored and clearly separable by query, so they can be excluded from training
+- [x] Three dashboards load from saved objects in Git
+- [x] The catch heatmap shows a visible pattern rather than uniform noise
+
+Evidence and the items still open (the first Jenkins runs of the Phase 3
+pipeline changes, the demo theme push) are in [`PHASE3_GATE.md`](PHASE3_GATE.md).
 
 **Risks:** the heatmap is noisy — check that the maze is fixed and only the start cell is randomised. Bulk load strains Elasticsearch — send games in batches.
 

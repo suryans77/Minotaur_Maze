@@ -1,0 +1,15 @@
+{
+  "index_patterns": [
+    "minotaur-game-*"
+  ],
+  "priority": 200,
+  "composed_of": [
+    "minotaur-settings",
+    "minotaur-events-mappings"
+  ],
+  "_meta": {
+    "family": "game",
+    "description": "minotaur-game-YYYY.MM.dd, one index per day: game_start, step and game_end (and the game service's http_request and error): the Gameplay dashboard and the trainer. Logstash routes events here (elk/logstash/pipeline/logstash.conf).",
+    "managed_by": "ansible/roles/elk"
+  }
+}

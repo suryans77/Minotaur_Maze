@@ -1,0 +1,27 @@
+{
+  "_meta": {
+    "description": "Settings for every daily minotaur-<family>-YYYY.MM.dd index: single node (no replicas), the 30-day lifecycle policy with the age taken from the date in the index name, and a bounded mapping.",
+    "managed_by": "ansible/roles/elk"
+  },
+  "template": {
+    "settings": {
+      "index": {
+        "number_of_shards": "1",
+        "number_of_replicas": "0",
+        "lifecycle": {
+          "name": "minotaur-30d",
+          "parse_origination_date": "true"
+        },
+        "mapping": {
+          "total_fields": {
+            "limit": "1000",
+            "ignore_dynamic_beyond_limit": "true"
+          },
+          "depth": {
+            "limit": "10"
+          }
+        }
+      }
+    }
+  }
+}

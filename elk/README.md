@@ -94,27 +94,58 @@ docker stats --no-stream minotaur-elasticsearch minotaur-logstash minotaur-kiban
 ## 4. Open Kibana
 
 Open http://localhost:5601 and log in as user `elastic` with `ELASTIC_PASSWORD`
-from `.env`. Dashboards come in a later phase (SRS §8.2).
+from `.env`. Dashboards → *Minotaur Maze: Gameplay*, *Platform* and
+*Delivery* (SRS §8.2). The *Minotaur model* dashboard comes with the model in
+Phase 4.
 
-### Saved objects
+### Configuring Elasticsearch and Kibana from Git
 
-Kibana saved objects live in Git under `elk/kibana/` (SRS §8.1 step 5). Import
-them, or update them after a change, with:
+Everything Elasticsearch and Kibana hold besides data is in Git and applied by
+the `elk` Ansible role (`ansible/README.md`):
 
 ```bash
-elk/kibana/import.sh     # reads ELASTIC_PASSWORD from the environment or .env
+ansible-playbook -i ansible/inventory/hosts.yml ansible/elk.yml   # changed=0 on a re-run
+python3 elk/kibana/check_kibana.py      # Kibana holds exactly the objects in Git, no duplicates
+python3 -m unittest discover -s elk/test  # static checks, also run by the Jenkinsfile
 ```
 
-| Object | Id | What it is |
-|---|---|---|
-| Data view `minotaur-*` | `minotaur-all` | Every event index, timed on `@timestamp` |
-| Saved search *Minotaur Maze: HTTP requests* | `minotaur-http-requests` | `http_request` events with service, method, path, status, latency, build, pod and image |
+| Path | What |
+|---|---|
+| `elasticsearch/ilm-minotaur-30d.json` | Lifecycle policy: delete after 30 days. A daily index's age comes from the date in its name |
+| `elasticsearch/component-*.json` | Shared settings (1 shard, 0 replicas, the policy) and the event field mappings |
+| `elasticsearch/index-template-*.json` | One template per event family, `minotaur-{game,ai,pipeline}-*`, and `minotaur-alerts` |
+| `kibana/build_saved_objects.py` | Generates every `kibana/*.ndjson` file; `--check` fails if they are out of date |
+| `kibana/*.ndjson` | Data views, saved searches, visualizations and the three dashboards, with fixed ids |
+| `kibana/alerts/` | The index and server-log connectors and the alert rules (SRS §8.3) |
 
-Open Discover → *Open* → *Minotaur Maze: HTTP requests*. The import overwrites
-objects with the same id, so it is safe to re-run. To change an object, edit it
-in Kibana, export it (Stack Management → Saved objects → Export, without
-related objects), drop the `created_at`, `updated_at` and `version` fields, and
-replace its line in `elk/kibana/discover.ndjson`.
+The role attaches the policy to indices that existed before the templates,
+and only ever adds field mappings; it never deletes or reindexes anything.
+`elk/kibana/import.sh` imports just the saved objects, in the same order.
+
+**Changing a dashboard:** edit `build_saved_objects.py`, run it, then re-run
+the role or `import.sh`. Objects keep their ids and are overwritten in place.
+
+### Alerts (SRS §8.3)
+
+The basic licence allows only the index and server-log connectors, so each
+rule writes a document to the `minotaur-alerts` index (shown on the Platform
+dashboard) and a warning line to the Kibana log. Both rules are
+Elasticsearch-query rules in ES|QL, checked every minute over the last five
+minutes:
+
+| Rule | Fires when |
+|---|---|
+| Minotaur p95 latency above 20 ms for 5 minutes | p95 of `minotaur_decision.latency_ms` > 20 |
+| Error or fallback events above 1% of requests for 5 minutes | (`error` + `fallback` events) / `http_request` events > 1 % |
+
+The third rule, accuracy more than 10 points below the deployed model's gate
+score, needs the gate score that the Phase 4 model pipeline writes. It is not
+created yet; nothing stands in for the missing score.
+
+### Saved searches
+
+Open Discover → *Open* → *Minotaur Maze: HTTP requests* (or deployments, game
+ends, model training runs, alert documents).
 
 ### Filebeat
 

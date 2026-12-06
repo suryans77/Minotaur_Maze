@@ -1,0 +1,13 @@
+# Configure the running ELK stack from Git: the 30-day lifecycle policy and
+# index templates, the Kibana saved objects (dashboards), and the alert
+# rules (SRS 8.1, 8.2, 8.3). Needs no sudo password.
+#
+#   ansible-playbook -i ansible/inventory/hosts.yml ansible/elk.yml
+#   ansible-playbook -i ansible/inventory/hosts.yml ansible/elk.yml --tags elk_es   # Elasticsearch only
+#
+# Reads ELASTIC_PASSWORD from the environment or from the repository's .env.
+- name: Configure Elasticsearch and Kibana
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - elk

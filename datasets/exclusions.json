@@ -1,0 +1,41 @@
+{
+  "description": "Games that must never enter a training or evaluation set, whatever their events look like. Their events stay in Elasticsearch unchanged; every dataset query removes these ids (simbots/simbots/dataset.py: load_exclusions, training_query). Add an entry, never delete one.",
+  "games": [
+    {
+      "game_id": "74548681b721489bb80b949586ac83ae",
+      "reason": "drain-probe: human probe game abandoned at once during the FR-D-18 drain test",
+      "source": "docs/PHASE2_GATE.md, test games to exclude",
+      "added": "2026-12-06"
+    },
+    {
+      "game_id": "935084bde2e548be891aa474732523af",
+      "reason": "drain-probe: human probe game abandoned at once during the FR-D-18 drain test",
+      "source": "docs/PHASE2_GATE.md, test games to exclude",
+      "added": "2026-12-06"
+    },
+    {
+      "game_id": "9f08e1aca9c449f19dda03ab0f68f634",
+      "reason": "drain-probe: human probe game abandoned at once during the FR-D-18 drain test",
+      "source": "docs/PHASE2_GATE.md, test games to exclude",
+      "added": "2026-12-06"
+    },
+    {
+      "game_id": "10b3be7cd307460b9b9c221bb3c0f054",
+      "reason": "win-probe: human probe game closed after the first state",
+      "source": "docs/PHASE2_GATE.md, test games to exclude",
+      "added": "2026-12-06"
+    },
+    {
+      "game_id": "698f0ecd4f1649d39934e6390fe56352",
+      "reason": "field-check: tagged bot_style random_walker, but no bot played it; the player never moved and the game timed out",
+      "source": "docs/PHASE2_GATE.md, test games to exclude",
+      "added": "2026-12-06"
+    },
+    {
+      "game_id": "elk-test-001",
+      "reason": "Phase 1 log-pipeline test: a lone game_start with build 'test', not a game",
+      "source": "minotaur-game-2026.11.26 in Elasticsearch",
+      "added": "2026-12-06"
+    }
+  ]
+}

@@ -19,6 +19,14 @@ Every HTTP request except the probes is written as an Appendix B
 
 Run from ``game/`` with ``uv run python -m app.serve`` (or uvicorn for
 development). ``MINOTAUR_URL`` points at the minotaur service.
+
+``GAME_TIME_SCALE`` (default 1) is for the headless dataset generator only
+(Build Plan, Phase 3): it shortens the wall-clock wait between ticks and
+nothing else. Every rule is counted in ticks (speeds, memory, anti-camping,
+``max_ticks``) and ``duration_s`` is ticks divided by ``tick_rate``, so a game
+plays exactly the same tick by tick; only the ``ts`` of its events are closer
+together. The player-facing Deployment never sets it; ``k8s/datagen.yaml``
+does.
 """
 
 from __future__ import annotations
@@ -27,7 +35,7 @@ import asyncio
 import os
 import random
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, WebSocket
@@ -51,6 +59,32 @@ DEFAULT_MINOTAUR_URL = "http://minotaur:8000"
 # Probes hit these every few seconds; logging them would bury real traffic.
 UNLOGGED_PATHS = frozenset({"/health", "/ready", "/internal/games"})
 LOOPBACK = frozenset({"127.0.0.1", "::1"})
+# GAME_TIME_SCALE bounds. Above 10 a tick (10 ms) gets close to the decision
+# round trip, and the loop would be paced by the minotaur service instead.
+MAX_TIME_SCALE = 10.0
+
+
+def time_scale_from_env(env: Mapping[str, str] | None = None) -> float:
+    """``GAME_TIME_SCALE`` as a number in [1, MAX_TIME_SCALE]; 1 when unset.
+
+    Anything else is refused at startup rather than guessed at: a typo must
+    never silently change the pace of a game server."""
+    raw = (os.environ if env is None else env).get("GAME_TIME_SCALE", "").strip()
+    if not raw:
+        return 1.0
+    try:
+        scale = float(raw)
+    except ValueError:
+        raise ValueError(f"GAME_TIME_SCALE must be a number, got {raw!r}") from None
+    if not 1.0 <= scale <= MAX_TIME_SCALE:  # also rejects nan
+        raise ValueError(f"GAME_TIME_SCALE must be between 1 and {MAX_TIME_SCALE:g}, got {raw!r}")
+    return scale
+
+
+def tick_interval_for(tick_rate: int, time_scale: float = 1.0) -> float:
+    """Wall-clock seconds between ticks. ``tick_rate`` stays the game's
+    logical rate (``welcome.tick_rate``, ``duration_s``); only the wait shrinks."""
+    return 1.0 / (tick_rate * time_scale)
 
 
 def create_app(
@@ -75,6 +109,8 @@ def create_app(
         decider = MinotaurClient(os.environ.get("MINOTAUR_URL", "").strip() or DEFAULT_MINOTAUR_URL)
     if events is None:
         events = EventLog(SERVICE, info, model_version=lambda: decider.model_label)
+    if tick_interval is None:
+        tick_interval = tick_interval_for(rules.tick_rate, time_scale_from_env())
     policy = RuleBasedPolicy(level, rules)
     _ = policy.patrol_points, policy.region  # derive once at startup
     server = Server(
@@ -84,7 +120,7 @@ def create_app(
         info=info,
         decider=decider,
         config_hash=load_config_hash() if config_hash is None else config_hash,
-        tick_interval=1 / rules.tick_rate if tick_interval is None else tick_interval,
+        tick_interval=tick_interval,
         registry=Registry(),
         rng_factory=rng_factory,
     )

@@ -1,0 +1,36 @@
+# Configure Elasticsearch and Kibana from the files in Git (SRS 8.1 steps 4-5,
+# 8.3; Build Plan, Phase 3). Idempotent: every object has a fixed name or id,
+# is compared with what is live, and is written only when it differs.
+#
+# Tags: elk_es (lifecycle, templates, existing indices), elk_kibana (saved
+# objects), elk_alerts (connector and rules).
+
+- name: Read the elastic password
+  tags: [always]
+  no_log: true
+  ansible.builtin.set_fact:
+    elk_password: >-
+      {{ lookup('ansible.builtin.env', 'ELASTIC_PASSWORD')
+         or (lookup('ansible.builtin.file', elk_env_file, errors='ignore') | default('', true)
+             | regex_search('(?m)^ELASTIC_PASSWORD=(.+)$', '\1') | default([''], true) | first) }}
+
+- name: The elastic password is available
+  tags: [always]
+  ansible.builtin.assert:
+    that: elk_password | length > 0
+    fail_msg: Set ELASTIC_PASSWORD, or run from a checkout whose .env has it (elk/README.md).
+    quiet: true
+
+- name: Elasticsearch
+  tags: [elk_es]
+  ansible.builtin.import_tasks: elasticsearch.yml
+
+- name: Kibana saved objects
+  tags: [elk_kibana]
+  when: elk_configure_kibana | bool
+  ansible.builtin.import_tasks: kibana.yml
+
+- name: Kibana alert rules
+  tags: [elk_alerts]
+  when: elk_configure_kibana | bool
+  ansible.builtin.import_tasks: alerts.yml

@@ -1,0 +1,22 @@
+{
+  "policy": {
+    "_meta": {
+      "description": "Minotaur Maze event retention: 30 days (SRS 8.1 step 4). Daily indices take their age from the date in their name (index.lifecycle.parse_origination_date), so minotaur-game-2026.12.06 is deleted 30 days after 6 December, whenever it was created.",
+      "managed_by": "ansible/roles/elk"
+    },
+    "phases": {
+      "hot": {
+        "min_age": "0ms",
+        "actions": {}
+      },
+      "delete": {
+        "min_age": "30d",
+        "actions": {
+          "delete": {
+            "delete_searchable_snapshot": true
+          }
+        }
+      }
+    }
+  }
+}

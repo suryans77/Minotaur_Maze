@@ -70,6 +70,17 @@ Team decisions D1–D8 from the Phase 2 readiness review. They define the contra
 | Appendix B `app_deployed` | Transport unspecified | One event per deployed image, sent by the deploy stage to a localhost-only Logstash HTTP input | Pipeline events are not written by a pod, so Filebeat never sees them |
 | Appendix B | All events assumed to exist at once | The table "When each event type first appears" records which phase first produces each event | `model_trained` and `model_deployed` come from the model pipeline (Phase 4). They are verified then, never simulated earlier |
 
+### Changed in Phase 3
+
+Proposed with the Phase 3 data and dashboards work (`docs/PHASE3_GATE.md`). Gameplay rules are unchanged.
+
+| ID | Before | Now | Why |
+|---|---|---|---|
+| Appendix B `pipeline_run` | — (new) | One event per run of the app pipeline, whatever its result, posted by the `Jenkinsfile`'s `post { always }` step to the same localhost-only Logstash input as `app_deployed`. Fields: `job`, `result` (SUCCESS, UNSTABLE, FAILURE, ABORTED), `duration_s`, `commit`, plus the common `build` | The Delivery dashboard needs builds "with outcome" (Section 8.2). `app_deployed` only records successful deploys |
+| Game server `GAME_TIME_SCALE` | Ticks are always 100 ms apart | Optional environment variable, 1–10, default 1. It shortens only the wall-clock wait between ticks. Every rule is counted in ticks, so the events of a game are the same at any scale, apart from timestamps. Only the `game-datagen` Deployment sets it (4) | The cold-start dataset (Build Plan, Phase 3) needs hundreds of bot games without waiting 45 s each. Players' games always run at 1 |
+| Section 6.6 | Three Deployments | Adds `game-datagen`: the game image with `GAME_TIME_SCALE=4`, `replicas: 0`, not in the Ingress, scaled up only by the manual `Jenkinsfile.datagen` job | Bot-data generation must never slow or interrupt the human-playable deployment |
+| Section 8.1 step 3–4 | Indices and 30-day retention unspecified in detail | One index template per event family (`minotaur-game-*`, `minotaur-ai-*`, `minotaur-pipeline-*`) plus `minotaur-alerts`, all under the ILM policy `minotaur-30d`. A daily index's age is taken from the date in its name. Logstash gives each document a content-derived id, so a line shipped twice is stored once | Retention that is attached to every index, and ingestion that cannot double-count a game |
+
 ## 1. Introduction
 
 ### 1.1 Purpose
@@ -655,6 +666,7 @@ Event-specific fields:
 | `game_end` | game | `result` (escaped, caught, timeout, abandoned), `duration_s`, `exit_used`, `catch_x`, `catch_y` |
 | `model_trained` | trainer | `metrics`, `rows`, `data_window`, `gates` (pass or fail per gate, with measured values) |
 | `model_deployed` / `app_deployed` | pipeline | `image`, `commit`, `build` |
+| `pipeline_run` | pipeline | `job`, `result`, `duration_s`, `commit` |
 | `error` | any | `message`, `stack` |
 | `http_request` | game, minotaur | `method`, `path`, `status`, `latency_ms`. Not written for health-check probes (`/health`) |
 
@@ -690,6 +702,7 @@ Note that `prediction_outcome` carries `game_time_pct`. The quality gate (FR-M-1
 | `game_end` | `exit_used` | The exit id the player escaped through, which is always the active exit. `null` unless `result` is `escaped` |
 | `game_end` | `catch_x`, `catch_y` | The catch cell. `null` unless `result` is `caught` |
 | `app_deployed` | — | One event per deployed image, so each service's rollout is a separate marker. `image` is the full reference `<namespace>/<service>:<build>`. `commit` is the full Git commit. `build` is the common field |
+| `pipeline_run` | — | One event per run of the app pipeline, passed or not, written in its `post { always }` step. `job` is the Jenkins job name, `result` the run's result so far (SUCCESS, UNSTABLE, FAILURE or ABORTED), `duration_s` its wall time to that point, `commit` the full Git commit or `unknown` if checkout failed. Best effort: if Logstash is down, the run's result is unchanged and no event is written |
 
 **`prediction_outcome` cadence.** This is the only rule for when the event is written:
 
@@ -720,6 +733,7 @@ The player's true position on ticks the Minotaur did not observe, and `dist_to_e
 | `fallback` | game | Phase 2 (FR-M-22 fallback) | Phase 2 gate |
 | `prediction_outcome` | game | Phase 2, nearest-exit baseline (FR-M-18) | Phase 2 gate |
 | `app_deployed` | pipeline (deploy stage) | Phase 2 | Phase 2 gate |
+| `pipeline_run` | pipeline (`post` step) | Phase 3 | First Jenkins run of the Phase 3 `Jenkinsfile` |
 | `model_trained` | trainer Job | Phase 4 | **Phase 4 gate** |
 | `model_deployed` | model pipeline | Phase 4 | **Phase 4 gate** |
 

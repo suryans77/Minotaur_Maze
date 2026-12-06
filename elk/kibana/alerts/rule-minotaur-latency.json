@@ -1,0 +1,69 @@
+{
+  "id": "094c2eb9-176e-4505-9f2d-dcdfb88d9004",
+  "name": "Minotaur p95 latency above 20 ms for 5 minutes",
+  "rule_type_id": ".es-query",
+  "consumer": "stackAlerts",
+  "tags": ["minotaur", "srs-8.3", "nfr-01"],
+  "schedule": {"interval": "1m"},
+  "params": {
+    "searchType": "esqlQuery",
+    "esqlQuery": {
+      "esql": "FROM minotaur-ai-* | WHERE event == \"minotaur_decision\" AND latency_ms IS NOT NULL | STATS p95_ms = PERCENTILE(latency_ms, 95), decisions = COUNT(*) | WHERE p95_ms > 20 | EVAL p95_ms = ROUND(p95_ms, 2)"
+    },
+    "timeField": "@timestamp",
+    "timeWindowSize": 5,
+    "timeWindowUnit": "m",
+    "threshold": [0],
+    "thresholdComparator": ">",
+    "size": 1,
+    "excludeHitsFromPreviousRun": false
+  },
+  "actions": [
+    {
+      "group": "query matched",
+      "id": "ad84b3da-13b5-4e59-84ed-6ac79775d31a",
+      "frequency": {"summary": false, "notify_when": "onActionGroupChange", "throttle": null},
+      "params": {
+        "documents": [
+          {
+            "rule_id": "{{rule.id}}",
+            "rule_name": "{{rule.name}}",
+            "alert_id": "{{alert.id}}",
+            "action_group": "{{alert.actionGroup}}",
+            "reason": "{{context.message}}",
+            "value": "{{#context.hits}}{{_source.p95_ms}}{{/context.hits}}",
+            "threshold": "p95 latency_ms > 20 over 5 minutes",
+            "message": "Minotaur p95 decision latency {{#context.hits}}{{_source.p95_ms}} ms over {{_source.decisions}} decisions{{/context.hits}} in the last 5 minutes (limit 20 ms)"
+          }
+        ]
+      }
+    },
+    {
+      "group": "query matched",
+      "id": "667c0d71-39cf-46bc-8017-72fa15ea1889",
+      "frequency": {"summary": false, "notify_when": "onActionGroupChange", "throttle": null},
+      "params": {
+        "level": "warn",
+        "message": "{{rule.name}}: p95 {{#context.hits}}{{_source.p95_ms}} ms over {{_source.decisions}} decisions{{/context.hits}}"
+      }
+    },
+    {
+      "group": "recovered",
+      "id": "ad84b3da-13b5-4e59-84ed-6ac79775d31a",
+      "frequency": {"summary": false, "notify_when": "onActionGroupChange", "throttle": null},
+      "params": {
+        "documents": [
+          {
+            "rule_id": "{{rule.id}}",
+            "rule_name": "{{rule.name}}",
+            "alert_id": "{{alert.id}}",
+            "action_group": "recovered",
+            "reason": "{{context.message}}",
+            "threshold": "p95 latency_ms > 20 over 5 minutes",
+            "message": "Minotaur p95 decision latency is back under 20 ms"
+          }
+        ]
+      }
+    }
+  ]
+}

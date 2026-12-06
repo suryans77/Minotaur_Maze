@@ -1,0 +1,278 @@
+{
+ "schema": 1,
+ "run_id": "p3-pilot",
+ "kind": "mixed",
+ "created": "2026-12-06T05:22:39Z",
+ "updated": "2026-12-06T05:23:12Z",
+ "config": {
+  "styles": [
+   "exit_rusher",
+   "backtracker",
+   "right_turner",
+   "random_walker"
+  ],
+  "games_per_style": 2,
+  "seed": 9000,
+  "batch_size": 8,
+  "url": "ws://192.168.49.2:30800/ws",
+  "concurrency": 3,
+  "timeout": 120.0,
+  "max_attempts": 2,
+  "time_scale": 4.0,
+  "target": "game-datagen suryans77/game:p3dev (GAME_TIME_SCALE=4)"
+ },
+ "games": [
+  {
+   "job": 0,
+   "batch": 0,
+   "finished": "2026-12-06T05:22:41Z",
+   "style": "exit_rusher",
+   "result": "escaped",
+   "ticks": 43,
+   "duration_s": 4.3,
+   "close_code": 1000,
+   "error": null,
+   "wall_seconds": 1.12,
+   "game_id": "a2d9e8bbedae435ba884d69d463914d9",
+   "seed": 9000,
+   "late_inputs": 0,
+   "complete": true,
+   "verdict": "valid",
+   "problems": [],
+   "indexed_events": {
+    "fallback": 1,
+    "game_end": 1,
+    "game_start": 1,
+    "minotaur_decision": 43,
+    "prediction_outcome": 10,
+    "step": 43
+   }
+  },
+  {
+   "job": 1,
+   "batch": 0,
+   "finished": "2026-12-06T05:22:41Z",
+   "style": "backtracker",
+   "result": "escaped",
+   "ticks": 50,
+   "duration_s": 5.0,
+   "close_code": 1000,
+   "error": null,
+   "wall_seconds": 1.26,
+   "game_id": "52f15b8a5052436b8297a0a421e46e51",
+   "seed": 9001,
+   "late_inputs": 0,
+   "complete": true,
+   "verdict": "valid",
+   "problems": [],
+   "indexed_events": {
+    "fallback": 1,
+    "game_end": 1,
+    "game_start": 1,
+    "minotaur_decision": 50,
+    "prediction_outcome": 10,
+    "step": 50
+   }
+  },
+  {
+   "job": 4,
+   "batch": 0,
+   "finished": "2026-12-06T05:22:41Z",
+   "style": "exit_rusher",
+   "result": "escaped",
+   "ticks": 28,
+   "duration_s": 2.8,
+   "close_code": 1000,
+   "error": null,
+   "wall_seconds": 0.7,
+   "game_id": "c65dcbac7dbe4021b8016c6550660163",
+   "seed": 9004,
+   "late_inputs": 0,
+   "complete": true,
+   "verdict": "valid",
+   "problems": [],
+   "indexed_events": {
+    "game_end": 1,
+    "game_start": 1,
+    "minotaur_decision": 28,
+    "prediction_outcome": 10,
+    "step": 28
+   }
+  },
+  {
+   "job": 5,
+   "batch": 0,
+   "finished": "2026-12-06T05:22:43Z",
+   "style": "backtracker",
+   "result": "escaped",
+   "ticks": 66,
+   "duration_s": 6.6,
+   "close_code": 1000,
+   "error": null,
+   "wall_seconds": 1.65,
+   "game_id": "baa4b28a39cf4e81877c584e907fc739",
+   "seed": 9005,
+   "late_inputs": 0,
+   "complete": true,
+   "verdict": "valid",
+   "problems": [],
+   "indexed_events": {
+    "game_end": 1,
+    "game_start": 1,
+    "minotaur_decision": 66,
+    "prediction_outcome": 10,
+    "step": 66
+   }
+  },
+  {
+   "job": 2,
+   "batch": 0,
+   "finished": "2026-12-06T05:22:43Z",
+   "style": "right_turner",
+   "result": "caught",
+   "ticks": 145,
+   "duration_s": 14.5,
+   "close_code": 1000,
+   "error": null,
+   "wall_seconds": 3.63,
+   "game_id": "39a40fd8215345099208fcb6752948fb",
+   "seed": 9002,
+   "late_inputs": 0,
+   "complete": true,
+   "verdict": "valid",
+   "problems": [],
+   "indexed_events": {
+    "fallback": 1,
+    "game_end": 1,
+    "game_start": 1,
+    "minotaur_decision": 145,
+    "prediction_outcome": 10,
+    "step": 145
+   }
+  },
+  {
+   "job": 6,
+   "batch": 0,
+   "finished": "2026-12-06T05:22:46Z",
+   "style": "right_turner",
+   "result": "caught",
+   "ticks": 123,
+   "duration_s": 12.3,
+   "close_code": 1000,
+   "error": null,
+   "wall_seconds": 3.08,
+   "game_id": "011a5eaccc4e442fa8e72c0634b630be",
+   "seed": 9006,
+   "late_inputs": 0,
+   "complete": true,
+   "verdict": "valid",
+   "problems": [],
+   "indexed_events": {
+    "game_end": 1,
+    "game_start": 1,
+    "minotaur_decision": 123,
+    "prediction_outcome": 10,
+    "step": 123
+   }
+  },
+  {
+   "job": 3,
+   "batch": 0,
+   "finished": "2026-12-06T05:22:52Z",
+   "style": "random_walker",
+   "result": "timeout",
+   "ticks": 450,
+   "duration_s": 45.0,
+   "close_code": 1000,
+   "error": null,
+   "wall_seconds": 11.26,
+   "game_id": "22aec48fd1e94814beaa50585aaf3232",
+   "seed": 9003,
+   "late_inputs": 0,
+   "complete": true,
+   "verdict": "valid",
+   "problems": [],
+   "indexed_events": {
+    "game_end": 1,
+    "game_start": 1,
+    "minotaur_decision": 450,
+    "prediction_outcome": 10,
+    "step": 450
+   }
+  },
+  {
+   "job": 7,
+   "batch": 0,
+   "finished": "2026-12-06T05:22:52Z",
+   "style": "random_walker",
+   "result": "caught",
+   "ticks": 363,
+   "duration_s": 36.3,
+   "close_code": 1000,
+   "error": null,
+   "wall_seconds": 9.08,
+   "game_id": "3a32bc8ed4b94d46ac031582208ede57",
+   "seed": 9007,
+   "late_inputs": 0,
+   "complete": true,
+   "verdict": "valid",
+   "problems": [],
+   "indexed_events": {
+    "game_end": 1,
+    "game_start": 1,
+    "minotaur_decision": 363,
+    "prediction_outcome": 10,
+    "step": 363
+   }
+  }
+ ],
+ "verification": {
+  "verified": "2026-12-06T05:23:12Z",
+  "es_url": "http://host.docker.internal:9200",
+  "valid": 8,
+  "invalid": 0,
+  "incomplete": 0,
+  "events": {
+   "fallback": 3,
+   "game_end": 8,
+   "game_start": 8,
+   "minotaur_decision": 1268,
+   "prediction_outcome": 80,
+   "step": 1268
+  },
+  "styles": {
+   "exit_rusher": {
+    "valid": 2,
+    "invalid": 0,
+    "incomplete": 0
+   },
+   "backtracker": {
+    "valid": 2,
+    "invalid": 0,
+    "incomplete": 0
+   },
+   "right_turner": {
+    "valid": 2,
+    "invalid": 0,
+    "incomplete": 0
+   },
+   "random_walker": {
+    "valid": 2,
+    "invalid": 0,
+    "incomplete": 0
+   }
+  },
+  "events_total": 2635,
+  "valid_game_ids": [
+   "011a5eaccc4e442fa8e72c0634b630be",
+   "22aec48fd1e94814beaa50585aaf3232",
+   "39a40fd8215345099208fcb6752948fb",
+   "3a32bc8ed4b94d46ac031582208ede57",
+   "52f15b8a5052436b8297a0a421e46e51",
+   "a2d9e8bbedae435ba884d69d463914d9",
+   "baa4b28a39cf4e81877c584e907fc739",
+   "c65dcbac7dbe4021b8016c6550660163"
+  ],
+  "excluded": []
+ }
+}

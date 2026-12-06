@@ -1,0 +1,15 @@
+{
+  "index_patterns": [
+    "minotaur-pipeline-*"
+  ],
+  "priority": 200,
+  "composed_of": [
+    "minotaur-settings",
+    "minotaur-events-mappings"
+  ],
+  "_meta": {
+    "family": "pipeline",
+    "description": "minotaur-pipeline-YYYY.MM.dd, one index per day: app_deployed, pipeline_run, model_trained and model_deployed: the Delivery dashboard. Logstash routes events here (elk/logstash/pipeline/logstash.conf).",
+    "managed_by": "ansible/roles/elk"
+  }
+}

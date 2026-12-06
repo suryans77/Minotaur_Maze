@@ -1,0 +1,176 @@
+# Alert connectors and rules from elk/kibana/alerts/ (SRS 8.3). The basic
+# licence allows only the index and server-log connectors, so each rule writes
+# a document to the minotaur-alerts index and a line to the Kibana log.
+#
+# Connectors and rules hold encrypted attributes, so Kibana only accepts fixed
+# ids that are UUIDs; the files carry them. Idempotent: a connector is
+# rewritten only when its name or config differs, and a rule only when its
+# file has changed, which the rule records in a `spec:<sha1>` tag.
+
+- name: Wait for Kibana alerting
+  ansible.builtin.uri:
+    url: "{{ elk_kibana_url }}/api/alerting/_health"
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+  register: elk_alerting_health
+  retries: 24
+  delay: 5
+  until: elk_alerting_health is succeeded
+
+- name: Alerting can store rules
+  ansible.builtin.assert:
+    that:
+      - elk_alerting_health.json.is_sufficiently_secure
+      - elk_alerting_health.json.has_permanent_encryption_key
+    fail_msg: Kibana needs xpack.encryptedSavedObjects.encryptionKey (KIBANA_ENCRYPTION_KEY in .env).
+    quiet: true
+
+# --- connectors -------------------------------------------------------------------------
+
+- name: Read the connector definitions
+  ansible.builtin.set_fact:
+    elk_connectors: "{{ lookup('ansible.builtin.file', elk_alerts_dir ~ '/connectors.json') | from_json }}"
+
+- name: Read the live connectors
+  ansible.builtin.uri:
+    url: "{{ elk_kibana_url }}/api/actions/connector/{{ item.id }}"
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+    status_code: [200, 404]
+  loop: "{{ elk_connectors }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: elk_connectors_live
+
+- name: Create the missing connectors
+  when: item.status == 404
+  ansible.builtin.uri:
+    url: "{{ elk_kibana_url }}/api/actions/connector/{{ item.item.id }}"
+    method: POST
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+    headers:
+      kbn-xsrf: "true"
+    body_format: json
+    body: "{{ item.item | dict2items | rejectattr('key', 'equalto', 'id') | items2dict }}"
+  loop: "{{ elk_connectors_live.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  changed_when: true
+
+- name: Update the connectors that differ
+  when: >-
+    item.status == 200
+    and (item.json.name != item.item.name or item.json.config != item.item.config)
+  ansible.builtin.uri:
+    url: "{{ elk_kibana_url }}/api/actions/connector/{{ item.item.id }}"
+    method: PUT
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+    headers:
+      kbn-xsrf: "true"
+    body_format: json
+    body:
+      name: "{{ item.item.name }}"
+      config: "{{ item.item.config }}"
+      secrets: "{{ item.item.secrets }}"
+  loop: "{{ elk_connectors_live.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  changed_when: true
+
+# --- rules ------------------------------------------------------------------------------
+
+- name: Find the rule definitions
+  ansible.builtin.find:
+    paths: "{{ elk_alerts_dir }}"
+    patterns: "rule-*.json"
+  register: elk_rule_files
+
+- name: Start an empty rule list
+  ansible.builtin.set_fact:
+    elk_rules: []
+
+- name: Read the rule definitions
+  ansible.builtin.set_fact:
+    elk_rules: >-
+      {{ elk_rules
+         + [lookup('ansible.builtin.file', item.path) | from_json
+            | combine({'spec': 'spec:' ~ (lookup('ansible.builtin.file', item.path) | hash('sha1'))[:12]})] }}
+  loop: "{{ elk_rule_files.files | sort(attribute='path') }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+
+- name: Read the live rules
+  ansible.builtin.uri:
+    url: "{{ elk_kibana_url }}/api/alerting/rule/{{ item.id }}"
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+    status_code: [200, 404]
+  loop: "{{ elk_rules }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: elk_rules_live
+
+- name: Create the missing rules
+  when: item.status == 404
+  ansible.builtin.uri:
+    url: "{{ elk_kibana_url }}/api/alerting/rule/{{ item.item.id }}"
+    method: POST
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+    headers:
+      kbn-xsrf: "true"
+    body_format: json
+    body:
+      name: "{{ item.item.name }}"
+      rule_type_id: "{{ item.item.rule_type_id }}"
+      consumer: "{{ item.item.consumer }}"
+      enabled: true
+      tags: "{{ item.item.tags + [item.item.spec] }}"
+      schedule: "{{ item.item.schedule }}"
+      params: "{{ item.item.params }}"
+      actions: "{{ item.item.actions }}"
+  loop: "{{ elk_rules_live.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  changed_when: true
+
+- name: Update the rules whose file changed
+  when: item.status == 200 and item.item.spec not in item.json.tags
+  ansible.builtin.uri:
+    url: "{{ elk_kibana_url }}/api/alerting/rule/{{ item.item.id }}"
+    method: PUT
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+    headers:
+      kbn-xsrf: "true"
+    body_format: json
+    body:
+      name: "{{ item.item.name }}"
+      tags: "{{ item.item.tags + [item.item.spec] }}"
+      schedule: "{{ item.item.schedule }}"
+      params: "{{ item.item.params }}"
+      actions: "{{ item.item.actions }}"
+  loop: "{{ elk_rules_live.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  changed_when: true
+
+# A rule that exists but was switched off in the UI is reported, not
+# re-enabled: someone may have silenced it on purpose.
+- name: Report the rules
+  ansible.builtin.debug:
+    msg: >-
+      {{ item.item.name }}:
+      {{ 'created' if item.status == 404 else ('enabled' if item.json.enabled else 'DISABLED in Kibana') }}
+  loop: "{{ elk_rules_live.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"

@@ -1,0 +1,183 @@
+# Lifecycle policy and index templates (SRS 8.1 steps 3-4), then the indices
+# that existed before them. Nothing is ever deleted or reindexed here.
+
+- name: Wait for Elasticsearch
+  ansible.builtin.uri:
+    url: "{{ elk_es_url }}/_cluster/health?wait_for_status=yellow&timeout=10s"
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+  register: elk_health
+  retries: 12
+  delay: 5
+  until: elk_health is succeeded
+
+# --- lifecycle policy -----------------------------------------------------------------
+
+- name: Read the lifecycle policy
+  ansible.builtin.uri:
+    url: "{{ elk_es_url }}/_ilm/policy/{{ elk_ilm_policy }}"
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+    status_code: [200, 404]
+  register: elk_ilm_live
+
+- name: Write the lifecycle policy
+  vars:
+    elk_ilm_wanted: "{{ lookup('ansible.builtin.file', elk_config_dir ~ '/ilm-' ~ elk_ilm_policy ~ '.json') | from_json }}"
+  when: >-
+    elk_ilm_live.status == 404
+    or elk_ilm_live.json[elk_ilm_policy].policy.phases != elk_ilm_wanted.policy.phases
+    or elk_ilm_live.json[elk_ilm_policy].policy._meta | default({}) != elk_ilm_wanted.policy._meta
+  ansible.builtin.uri:
+    url: "{{ elk_es_url }}/_ilm/policy/{{ elk_ilm_policy }}"
+    method: PUT
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+    body_format: json
+    body: "{{ elk_ilm_wanted }}"
+  changed_when: true
+
+# --- templates --------------------------------------------------------------------------
+
+- name: Read the component templates
+  ansible.builtin.uri:
+    url: "{{ elk_es_url }}/_component_template/{{ item }}"
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+    status_code: [200, 404]
+  loop: "{{ elk_component_templates }}"
+  register: elk_components_live
+
+- name: Write the component templates
+  vars:
+    elk_wanted: "{{ lookup('ansible.builtin.file', elk_config_dir ~ '/component-' ~ item.item ~ '.json') | from_json }}"
+  when: item.status == 404 or item.json.component_templates[0].component_template != elk_wanted
+  ansible.builtin.uri:
+    url: "{{ elk_es_url }}/_component_template/{{ item.item }}"
+    method: PUT
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+    body_format: json
+    body: "{{ elk_wanted }}"
+  loop: "{{ elk_components_live.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  changed_when: true
+
+- name: Read the index templates
+  ansible.builtin.uri:
+    url: "{{ elk_es_url }}/_index_template/{{ item }}"
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+    status_code: [200, 404]
+  loop: "{{ elk_index_templates }}"
+  register: elk_templates_live
+
+- name: Write the index templates
+  vars:
+    elk_wanted: "{{ lookup('ansible.builtin.file', elk_config_dir ~ '/index-template-' ~ item.item ~ '.json') | from_json }}"
+  when: item.status == 404 or item.json.index_templates[0].index_template != elk_wanted
+  ansible.builtin.uri:
+    url: "{{ elk_es_url }}/_index_template/{{ item.item }}"
+    method: PUT
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+    body_format: json
+    body: "{{ elk_wanted }}"
+  loop: "{{ elk_templates_live.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  changed_when: true
+
+# --- indices created before the templates -------------------------------------------------
+
+- name: Read the lifecycle settings of the existing event indices
+  ansible.builtin.uri:
+    url: >-
+      {{ elk_es_url }}/{{ elk_event_indices }}/_settings/index.lifecycle.*,index.number_of_replicas?flat_settings=true&allow_no_indices=true
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+  register: elk_index_settings
+
+- name: Attach the lifecycle policy to existing event indices
+  vars:
+    elk_unmanaged: >-
+      {% set out = [] %}{% for name, index in elk_index_settings.json.items() %}{%
+        if index.settings.get('index.lifecycle.name') != elk_ilm_policy
+           or index.settings.get('index.lifecycle.parse_origination_date') != 'true'
+           or index.settings.get('index.number_of_replicas') != '0' %}{%
+        set _ = out.append(name) %}{% endif %}{% endfor %}{{ out }}
+  when: elk_unmanaged | length > 0
+  ansible.builtin.uri:
+    url: "{{ elk_es_url }}/{{ elk_unmanaged | join(',') }}/_settings"
+    method: PUT
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+    body_format: json
+    # A single node never assigns replicas; 0 turns the indices green.
+    body:
+      index.lifecycle.name: "{{ elk_ilm_policy }}"
+      index.lifecycle.parse_origination_date: true
+      index.number_of_replicas: 0
+  changed_when: true
+
+- name: Read the mappings of the existing event indices
+  ansible.builtin.uri:
+    url: "{{ elk_es_url }}/{{ elk_event_indices }}/_mapping?allow_no_indices=true"
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+  register: elk_index_mappings
+
+# Additive only: fields an index does not have yet get the template's type, so
+# a value arriving today cannot pick a different one. Fields it has keep their
+# mapping (Elasticsearch refuses to change them, and their shapes already match).
+- name: Add the template's field mappings to existing event indices
+  vars:
+    elk_properties: >-
+      {{ (lookup('ansible.builtin.file', elk_config_dir ~ '/component-minotaur-events-mappings.json')
+          | from_json).template.mappings.properties }}
+    elk_missing: >-
+      {% set out = [] %}{% for name, index in elk_index_mappings.json.items() %}{%
+        if elk_properties.keys() | difference(index.mappings.get('properties', {}).keys()) | length > 0 %}{%
+        set _ = out.append(name) %}{% endif %}{% endfor %}{{ out }}
+  when: elk_missing | length > 0
+  ansible.builtin.uri:
+    url: "{{ elk_es_url }}/{{ elk_missing | join(',') }}/_mapping"
+    method: PUT
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      properties: "{{ elk_properties }}"
+  changed_when: true
+
+- name: Check every event index is managed by the policy
+  ansible.builtin.uri:
+    url: "{{ elk_es_url }}/{{ elk_event_indices }}/_ilm/explain?allow_no_indices=true"
+    url_username: "{{ elk_user }}"
+    url_password: "{{ elk_password }}"
+    force_basic_auth: true
+  register: elk_explain
+
+- name: Every event index is managed by the policy
+  vars:
+    elk_not_managed: >-
+      {{ elk_explain.json.indices | dict2items
+         | rejectattr('value.policy', 'defined') | map(attribute='key') | list
+         + (elk_explain.json.indices | dict2items | selectattr('value.policy', 'defined')
+            | rejectattr('value.policy', 'equalto', elk_ilm_policy) | map(attribute='key') | list) }}
+  ansible.builtin.assert:
+    that: elk_not_managed | length == 0
+    fail_msg: "Not managed by {{ elk_ilm_policy }}: {{ elk_not_managed | join(', ') }}"
+    success_msg: "{{ elk_explain.json.indices | length }} event indices managed by {{ elk_ilm_policy }}"

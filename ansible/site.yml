@@ -8,7 +8,11 @@
 # nothing new. Add -e build_number=<N> -e dockerhub_namespace=<name> to deploy
 # a build as well.
 #
-# Roles still to come: secrets, elk, jenkins (FR-D-07).
+# The elk play configures the running ELK stack (docker-compose.elk.yml must
+# be up): lifecycle policy, templates, dashboards and alert rules. Skip it
+# with --skip-tags elk while ELK is stopped.
+#
+# Roles still to come: secrets, jenkins (FR-D-07).
 - name: Prepare the host, Docker and the cluster
   hosts: localhost
   gather_facts: true
@@ -17,6 +21,13 @@
     - common
     - docker
     - k8s_cluster
+
+- name: Configure Elasticsearch and Kibana
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - role: elk
+      tags: [elk]
 
 - name: Deploy a build, when one is given
   hosts: localhost

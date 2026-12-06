@@ -10,6 +10,8 @@
 !levels/
 !config/
 !k8s/game.yaml
+# The dataset exclusion list (simbots test and datagen stages); never the manifests.
+!datasets/exclusions.json
 
 **/.venv
 **/__pycache__

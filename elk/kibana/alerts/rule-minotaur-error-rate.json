@@ -1,0 +1,69 @@
+{
+  "id": "c98eacd3-9a12-42a6-a557-36f4209c543c",
+  "name": "Error or fallback events above 1% of requests for 5 minutes",
+  "rule_type_id": ".es-query",
+  "consumer": "stackAlerts",
+  "tags": ["minotaur", "srs-8.3", "fr-m-22"],
+  "schedule": {"interval": "1m"},
+  "params": {
+    "searchType": "esqlQuery",
+    "esqlQuery": {
+      "esql": "FROM minotaur-game-*,minotaur-ai-* | WHERE event IN (\"http_request\", \"error\", \"fallback\") | EVAL req = CASE(event == \"http_request\", 1, 0), bad = CASE(event == \"error\" OR event == \"fallback\", 1, 0) | STATS requests = SUM(req), bad = SUM(bad) | EVAL bad_pct = CASE(requests > 0, ROUND(100.0 * bad / requests, 2), 100.0) | WHERE bad > 0 AND bad_pct > 1"
+    },
+    "timeField": "@timestamp",
+    "timeWindowSize": 5,
+    "timeWindowUnit": "m",
+    "threshold": [0],
+    "thresholdComparator": ">",
+    "size": 1,
+    "excludeHitsFromPreviousRun": false
+  },
+  "actions": [
+    {
+      "group": "query matched",
+      "id": "ad84b3da-13b5-4e59-84ed-6ac79775d31a",
+      "frequency": {"summary": false, "notify_when": "onActionGroupChange", "throttle": null},
+      "params": {
+        "documents": [
+          {
+            "rule_id": "{{rule.id}}",
+            "rule_name": "{{rule.name}}",
+            "alert_id": "{{alert.id}}",
+            "action_group": "{{alert.actionGroup}}",
+            "reason": "{{context.message}}",
+            "value": "{{#context.hits}}{{_source.bad_pct}}{{/context.hits}}",
+            "threshold": "(error + fallback) / http_request > 1% over 5 minutes",
+            "message": "{{#context.hits}}{{_source.bad}} error/fallback events against {{_source.requests}} requests ({{_source.bad_pct}}%){{/context.hits}} in the last 5 minutes (limit 1%)"
+          }
+        ]
+      }
+    },
+    {
+      "group": "query matched",
+      "id": "667c0d71-39cf-46bc-8017-72fa15ea1889",
+      "frequency": {"summary": false, "notify_when": "onActionGroupChange", "throttle": null},
+      "params": {
+        "level": "warn",
+        "message": "{{rule.name}}: {{#context.hits}}{{_source.bad}} of {{_source.requests}} ({{_source.bad_pct}}%){{/context.hits}}"
+      }
+    },
+    {
+      "group": "recovered",
+      "id": "ad84b3da-13b5-4e59-84ed-6ac79775d31a",
+      "frequency": {"summary": false, "notify_when": "onActionGroupChange", "throttle": null},
+      "params": {
+        "documents": [
+          {
+            "rule_id": "{{rule.id}}",
+            "rule_name": "{{rule.name}}",
+            "alert_id": "{{alert.id}}",
+            "action_group": "recovered",
+            "reason": "{{context.message}}",
+            "threshold": "(error + fallback) / http_request > 1% over 5 minutes",
+            "message": "Error and fallback events are back under 1% of requests"
+          }
+        ]
+      }
+    }
+  ]
+}

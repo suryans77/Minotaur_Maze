@@ -8,7 +8,7 @@ import json
 import websockets
 from mazecore.testing import TOY_GRID
 
-from simbots.client import play
+from simbots.client import applied_move, is_late, play
 
 WELCOME = {
     "type": "welcome",
@@ -59,3 +59,52 @@ def test_an_abnormal_close_is_not_complete():
 def test_an_unreachable_server_is_reported():
     result = asyncio.run(play("ws://127.0.0.1:9/ws", "random_walker", timeout=3))
     assert not result.complete and result.error
+
+
+async def moving_game(positions: list[list[int]]):
+    """A server that reports the player at ``positions`` on ticks 1, 2, ...
+    and then ends the game, whatever keys the bot sends."""
+
+    async def handler(ws):
+        await ws.recv()
+        await ws.send(json.dumps(WELCOME))
+        for tick, cell in enumerate(positions, start=1):
+            await ws.send(json.dumps({"type": "state", "tick": tick, "elapsed_s": tick / 10, "player": cell,
+                                      "running": False, "minotaur": None}))  # fmt: skip
+            await asyncio.sleep(0.02)  # the bot's keys arrive before the next tick
+        await ws.send(json.dumps({"type": "end", "result": "timeout", "tick": len(positions),
+                                  "duration_s": len(positions) / 10, "exit_used": None,
+                                  "catch_cell": None}))  # fmt: skip
+        await ws.close(1000)
+
+    async with websockets.serve(handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        return await play(f"ws://127.0.0.1:{port}/ws", "exit_rusher", seed=1, timeout=5)
+
+
+def test_game_id_and_seed_are_recorded():
+    result = asyncio.run(moving_game([[3, 3]]))
+    assert result.game_id == "g" and result.seed == 1 and result.complete
+
+
+def test_moves_that_follow_the_keys_are_not_late():
+    # From (3, 3) the exit_rusher holds right and runs: two cells right is its own move.
+    result = asyncio.run(moving_game([[3, 3], [5, 3], [7, 3]]))
+    assert result.late_inputs == 0
+
+
+def test_a_move_against_the_keys_is_late():
+    # The bot asked for right; the server moved it left: the keys arrived too late.
+    result = asyncio.run(moving_game([[3, 3], [2, 3]]))
+    assert result.late_inputs == 1 and result.complete
+
+
+def test_applied_move_and_is_late():
+    assert applied_move([3, 3], [3, 3]) == (None, 0)
+    assert applied_move([3, 3], [5, 3]) == ("right", 2)
+    assert applied_move([3, 3], [3, 2]) == ("up", 1)
+    assert applied_move([3, 3], [4, 4])[0] == "?"
+    assert not is_late(("right", True), "right", 2)
+    assert not is_late(("right", False), None, 0)  # no move proves nothing
+    assert is_late(("right", False), "right", 2)  # ran while walking
+    assert is_late(("up", False), "right", 1)

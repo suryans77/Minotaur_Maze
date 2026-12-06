@@ -16,6 +16,32 @@
   }
 }
 
+/* Bronze theme: a visible, reversible change for the Phase 3 demo push
+   (docs/PHASE3_GATE.md, "Theme change"). Off by default. Turn it on with one
+   line in index.html, <html lang="en" data-theme="bronze">, and off again by
+   removing the attribute. Only page colours change: the maze canvas, the
+   game and its rules are untouched. frontend/test/theme.test.mjs checks
+   the contrast of every theme. */
+:root[data-theme="bronze"] {
+  --bg: #f3ead8;
+  --fg: #2a1d10;
+  --muted: #6b5a45;
+  --accent: #9a4f0f;
+  --bad: #a3170d;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="bronze"] {
+    --bg: #1b140c;
+    --fg: #f1e4cc;
+    --muted: #b3a089;
+  }
+}
+
+:root[data-theme="bronze"] header {
+  border-bottom: 3px solid var(--accent);
+}
+
 * {
   box-sizing: border-box;
 }

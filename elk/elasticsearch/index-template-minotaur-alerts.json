@@ -1,0 +1,65 @@
+{
+  "index_patterns": [
+    "minotaur-alerts"
+  ],
+  "priority": 200,
+  "composed_of": [],
+  "_meta": {
+    "description": "Alert documents written by the Kibana index connector (SRS 8.3). One index, so its age is its creation time: the 30-day policy deletes it 30 days after the first alert, and the next alert recreates it.",
+    "managed_by": "ansible/roles/elk"
+  },
+  "template": {
+    "settings": {
+      "index": {
+        "number_of_shards": "1",
+        "number_of_replicas": "0",
+        "lifecycle": {
+          "name": "minotaur-30d"
+        }
+      }
+    },
+    "mappings": {
+      "dynamic": true,
+      "dynamic_templates": [
+        {
+          "strings_as_keyword": {
+            "match_mapping_type": "string",
+            "mapping": {
+              "type": "keyword",
+              "ignore_above": 1024
+            }
+          }
+        }
+      ],
+      "properties": {
+        "@timestamp": {
+          "type": "date"
+        },
+        "rule_id": {
+          "type": "keyword"
+        },
+        "rule_name": {
+          "type": "keyword"
+        },
+        "alert_id": {
+          "type": "keyword"
+        },
+        "action_group": {
+          "type": "keyword"
+        },
+        "reason": {
+          "type": "text"
+        },
+        "value": {
+          "type": "keyword"
+        },
+        "threshold": {
+          "type": "keyword"
+        },
+        "message": {
+          "type": "text"
+        }
+      }
+    }
+  }
+}

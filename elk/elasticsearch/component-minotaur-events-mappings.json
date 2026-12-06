@@ -1,0 +1,311 @@
+{
+  "_meta": {
+    "description": "Minotaur Maze event fields (SRS Appendix B). Shapes match what dynamic mapping gave the Phase 1-2 indices (strings as text with a .keyword sub-field, integers as long), so old and new daily indices share one data view without field conflicts; what this adds is that no field type depends on the first value seen (latency_ms is always a float, exit_confidence never a long).",
+    "managed_by": "ansible/roles/elk"
+  },
+  "template": {
+    "mappings": {
+      "dynamic": true,
+      "dynamic_templates": [
+        {
+          "strings_as_text_and_keyword": {
+            "match_mapping_type": "string",
+            "mapping": {
+              "type": "text",
+              "fields": {
+                "keyword": {
+                  "type": "keyword",
+                  "ignore_above": 256
+                }
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "@timestamp": {
+          "type": "date"
+        },
+        "@version": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "active_exit": {
+          "type": "long"
+        },
+        "actual_exit": {
+          "type": "long"
+        },
+        "bot_style": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "build": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "catch_x": {
+          "type": "long"
+        },
+        "catch_y": {
+          "type": "long"
+        },
+        "commit": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "correct": {
+          "type": "boolean"
+        },
+        "dist_to_exits": {
+          "type": "long"
+        },
+        "duration_s": {
+          "type": "float"
+        },
+        "event": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "exit_confidence": {
+          "type": "float"
+        },
+        "exit_used": {
+          "type": "long"
+        },
+        "from_fallback": {
+          "type": "boolean"
+        },
+        "game_id": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "game_time_pct": {
+          "type": "long"
+        },
+        "image": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "intercept_cell": {
+          "type": "long"
+        },
+        "job": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "latency_ms": {
+          "type": "float"
+        },
+        "message": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "method": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "minotaur_heard": {
+          "type": "boolean"
+        },
+        "minotaur_seen": {
+          "type": "boolean"
+        },
+        "minotaur_start": {
+          "type": "long"
+        },
+        "minotaur_x": {
+          "type": "long"
+        },
+        "minotaur_y": {
+          "type": "long"
+        },
+        "mode": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "model_version": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "move": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "path": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "player_nick": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "pod": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "predicted_exit": {
+          "type": "long"
+        },
+        "reason": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "result": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "rows": {
+          "type": "long"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "service": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "source": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "stack": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "start_cell": {
+          "type": "long"
+        },
+        "status": {
+          "type": "long"
+        },
+        "tags": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "tick": {
+          "type": "long"
+        },
+        "ts": {
+          "type": "date"
+        },
+        "x": {
+          "type": "long"
+        },
+        "y": {
+          "type": "long"
+        }
+      }
+    }
+  }
+}

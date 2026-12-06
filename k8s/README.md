@@ -6,7 +6,8 @@
 | `game.yaml` | Deployment and ClusterIP Service `game` | `deploy` role, every build |
 | `minotaur.yaml` | Deployment and ClusterIP Service `minotaur` (Phase 1: `/health` only) | `deploy` role, every build |
 | `ingress.yaml` | Ingress `minotaur-maze`: any host, `/` → `game` | `deploy` role, every build |
-| `kustomization.yaml` | Lists the four files above | |
+| `datagen.yaml` | Deployment `game-datagen` (`replicas: 0`) and NodePort Service `game-datagen` (30800), Phase 3 | `deploy` role, every build. Scaled up only by `Jenkinsfile.datagen` |
+| `kustomization.yaml` | Lists the files above | |
 | `filebeat.yaml` | Filebeat DaemonSet, its ConfigMap and read-only RBAC, in `kube-system` | `k8s_cluster` role |
 
 Don't apply `k8s/` directly. Its images are placeholders; the `deploy` role pins
@@ -20,6 +21,22 @@ images:
   - {name: minotaur-maze/minotaur, newName: <account>/minotaur, newTag: "42"}
 EOF
 kubectl kustomize "$d"
+```
+
+## game-datagen (Phase 3)
+
+A second game server for the bot dataset only (`simbots/simbots/datagen.py`).
+It runs the same image as `game`, pinned to the build by the same `images:`
+entry, with `GAME_TIME_SCALE=4`: ticks are 25 ms apart instead of 100 ms, and
+the games are otherwise identical (`game/test/test_time_scale.py`). It is not
+in the Ingress, its pods do not match the `game` Service, and every deploy
+resets it to `replicas: 0`. The NodePort is reached only from the Docker
+network Minikube runs on, where the datagen container runs. Its decisions go
+to the real `minotaur` Service, so the job keeps concurrency low.
+
+```bash
+kubectl -n minotaur scale deployment/game-datagen --replicas=1   # Jenkinsfile.datagen does this
+kubectl -n minotaur scale deployment/game-datagen --replicas=0   # and always this afterwards
 ```
 
 ## Phase 1 settings
