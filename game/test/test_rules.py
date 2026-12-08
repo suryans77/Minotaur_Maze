@@ -169,6 +169,16 @@ def test_minotaur_out_of_earshot_does_not_hear(rules):
     assert not report.minotaur_heard
 
 
+def test_through_walls_hearing_uses_the_straight_line(rules):
+    # (3,3) to (6,1): 5 cells along the corridors, about 3.6 in a straight line.
+    corridors = Rules(rules.level, replace(TOY_RULES, hearing_radius=4))
+    _, report = corridors.step(state((1, 3), (7, 1)), run(RIGHT), LEFT)
+    assert not report.minotaur_heard
+    walls = Rules(rules.level, replace(TOY_RULES, hearing_radius=4, through_walls=True))
+    _, report = walls.step(state((1, 3), (7, 1)), run(RIGHT), LEFT)
+    assert report.minotaur_heard
+
+
 # --- sight (FR-G-08) -----------------------------------------------------------------------------
 
 
@@ -202,10 +212,47 @@ def minotaur_start(level):
     return min(level.maze.walkable - level.all_safe_cells - set(level.start_cells))
 
 
-def test_active_exit_varies_across_100_games(real_rules, minotaur_start):
+def test_random_active_exit_varies_across_100_games(level, minotaur_start):
+    """game.active_exit: random (FR-G-03 as written)."""
+    chooser = Rules(level, replace(load_rule_settings(), active_exit="random"))
     rng = random.Random(816)
-    exits = [real_rules.new_game(rng, minotaur_start).active_exit for _ in range(100)]
+    exits = [chooser.new_game(rng, minotaur_start).active_exit for _ in range(100)]
     assert set(exits) == {0, 1, 2}
+
+
+def test_furthest_active_exit_is_the_exit_furthest_from_the_start(real_rules, level, minotaur_start):
+    """game.active_exit: furthest (the committed rule, Phase 4b)."""
+    assert real_rules.settings.active_exit == "furthest"
+    distances = level.maze.exit_distances
+    rng = random.Random(816)
+    for _ in range(100):
+        game = real_rules.new_game(rng, minotaur_start)
+        to_exit = {e.id: distances[e.id][game.start_cell] for e in level.maze.exits}
+        assert to_exit[game.active_exit] == max(to_exit.values())
+    # On the committed level (Phase 4c) the twelve start cells are shared out
+    # evenly: each exit is the furthest exit of four of them.
+    furthest = [real_rules.furthest_exit(s) for s in level.start_cells]
+    assert sorted(furthest) == [0] * 4 + [1] * 4 + [2] * 4
+    assert furthest == [level.maze.furthest_exit(s) for s in level.start_cells]  # one rule, two places
+
+
+def test_furthest_exit_ties_go_to_the_lowest_id(toy_level):
+    rules = Rules(toy_level, replace(TOY_RULES, active_exit="furthest"))
+    # (4, 3) is 5 steps from exit 0 at (1, 1) and 5 from exit 1 at (7, 5).
+    distances = toy_level.maze.exit_distances
+    assert distances[0][(4, 3)] == distances[1][(4, 3)]
+    assert rules.furthest_exit((4, 3)) == 0
+    assert rules.furthest_exit((1, 3)) == 1
+
+
+def test_random_exit_draws_keep_their_order_for_seed_reproducibility(level, minotaur_start):
+    """With active_exit: random the exit is drawn before the start cell, as before
+    the setting existed, so an old seed still gives the same game."""
+    rules = Rules(level, replace(load_rule_settings(), active_exit="random"))
+    rng, expected = random.Random(42), random.Random(42)
+    exit_id = expected.choice(sorted(e.id for e in level.maze.exits))
+    start = expected.choice(level.start_cells)
+    assert rules.choose_exit_and_start(rng) == (exit_id, start)
 
 
 def test_start_cell_varies_and_is_always_a_valid_start(real_rules, level, minotaur_start):

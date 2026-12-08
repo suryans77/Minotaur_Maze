@@ -23,11 +23,14 @@ def test_committed_config_has_the_srs_starting_values():
         hearing_radius=15,  # FR-G-07, raised after playtests
         sight_range=None,  # FR-G-08: the whole straight corridor
         max_idle_seconds=3.0,  # FR-G-09
-        speed=0.6,  # SRS 3.2: the player's speed; below 1.0 so the CR-11 demo can raise it
+        speed=0.8,  # SRS 4.2; Phase 4b sweep: 0.8 against a player at 0.81
         memory_seconds=5.0,  # FR-M-03
         min_start_distance=15,  # FR-G-20
         max_duration_seconds=45.0,  # FR-G-18
-        player_speed=0.6,  # FR-G-06: 6 cells/s walking
+        player_speed=0.81,  # FR-G-06: 8.1 cells/s walking, always faster than the Minotaur
+        active_exit="furthest",  # Phase 4b: the exit furthest from the start cell
+        through_walls=False,  # Phase 4b: measured as no better, so sound follows corridors
+        start_radius=6.0,  # Phase 4b: the Minotaur starts around the middle of the maze
     )
 
 
@@ -39,13 +42,43 @@ def test_durations_in_ticks():
     rules = load_rule_settings()
     assert rules.memory_ticks == 50
     assert rules.max_ticks == 450
-    assert rules.speed_hundredths == rules.player_speed_hundredths == 60
+    assert (rules.speed_hundredths, rules.player_speed_hundredths) == (80, 81)
 
 
-@pytest.mark.parametrize("speed", [1, 1.0, 0.5, 0.01, 0.35])
+@pytest.mark.parametrize("speed", [0.99, 0.5, 0.01, 0.35])
 def test_speed_accepts_up_to_one_with_two_decimals(config, speed):
+    config["player"]["speed"] = 1
     config["minotaur"]["speed"] = speed
     assert parse_rule_settings(config).speed == speed
+
+
+@pytest.mark.parametrize("speed", [1, 1.0, 0.82, 0.5])
+def test_player_speed_accepts_up_to_one_above_the_minotaur(config, speed):
+    config["minotaur"]["speed"] = 0.49
+    config["player"]["speed"] = speed
+    assert parse_rule_settings(config).player_speed == speed
+
+
+@pytest.mark.parametrize(("player", "minotaur"), [(0.8, 0.8), (0.6, 0.8), (1.0, 1.0)])
+def test_the_player_is_always_faster_than_the_minotaur(config, player, minotaur):
+    config["player"]["speed"], config["minotaur"]["speed"] = player, minotaur
+    with pytest.raises(SettingsError, match="always faster"):
+        parse_rule_settings(config)
+
+
+@pytest.mark.parametrize("rule", ["random", "furthest"])
+def test_active_exit_rules(config, rule):
+    config["game"]["active_exit"] = rule
+    assert parse_rule_settings(config).active_exit == rule
+
+
+def test_through_walls_and_start_radius(config):
+    config["noise"]["through_walls"] = True
+    config["minotaur"]["start_radius"] = None
+    rules = parse_rule_settings(config)
+    assert rules.through_walls is True and rules.start_radius is None
+    config["minotaur"]["start_radius"] = 4
+    assert parse_rule_settings(config).start_radius == 4.0
 
 
 def test_sight_range_may_be_a_number(config):
@@ -79,6 +112,13 @@ def test_sight_range_may_be_a_number(config):
         ("minotaur", "min_start_distance", 2.5),
         ("game", "max_duration_seconds", 0),
         ("game", "max_duration_seconds", None),
+        ("game", "active_exit", "nearest"),
+        ("game", "active_exit", None),
+        ("noise", "through_walls", "yes"),
+        ("noise", "through_walls", 1),
+        ("minotaur", "start_radius", 0),
+        ("minotaur", "start_radius", -2),
+        ("minotaur", "start_radius", "middle"),
     ],
 )
 def test_bad_values_are_rejected(config, section, key, value):

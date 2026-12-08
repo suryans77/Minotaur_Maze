@@ -39,7 +39,7 @@ from mazecore.movement import (
     player_path,
 )
 from mazecore.perception import hears, line_of_sight
-from mazecore.settings import RuleSettings
+from mazecore.settings import FURTHEST_EXIT, RuleSettings
 
 
 class GameOver(RuntimeError):
@@ -119,6 +119,27 @@ class Rules:
         """FR-G-03: one of the exits, uniformly at random."""
         return rng.choice(sorted(self._exit_cells))
 
+    def furthest_exit(self, start: Cell) -> int:
+        """The exit furthest from ``start`` by shortest walkable path, ties to the lowest id."""
+        distances = self.maze.exit_distances
+        reachable = [(distances[i][start], -i) for i in sorted(self._exit_cells) if start in distances[i]]
+        if not reachable:
+            raise ValueError(f"no exit is reachable from {list(start)}")
+        return -max(reachable)[1]
+
+    def choose_exit_and_start(self, rng: random.Random) -> tuple[int, Cell]:
+        """The active exit and the player's start cell for a new game.
+
+        ``game.active_exit: random``: the exit, then the start cell, each
+        uniformly at random (in that order, so a seed gives the same game as
+        before the setting existed). ``furthest``: a random start cell, then
+        the exit furthest from it (``furthest_exit``)."""
+        if self.settings.active_exit == FURTHEST_EXIT:
+            start = self.choose_start_cell(rng)
+            return self.furthest_exit(start), start
+        active_exit = self.choose_active_exit(rng)
+        return active_exit, self.choose_start_cell(rng)
+
     def choose_start_cell(self, rng: random.Random) -> Cell:
         """FR-G-17: one of the level's start cells, uniformly at random."""
         if not self.level.start_cells:
@@ -126,11 +147,10 @@ class Rules:
         return rng.choice(self.level.start_cells)
 
     def new_game(self, rng: random.Random, minotaur_start: Cell) -> GameState:
-        """A new game with a random active exit and start cell. Where the
-        Minotaur starts is the caller's choice; it must be a cell the
-        Minotaur may stand on, away from the player."""
-        active_exit = self.choose_active_exit(rng)
-        start = self.choose_start_cell(rng)
+        """A new game with an active exit and start cell (``choose_exit_and_start``).
+        Where the Minotaur starts is the caller's choice; it must be a cell
+        the Minotaur may stand on, away from the player."""
+        active_exit, start = self.choose_exit_and_start(rng)
         if not self.maze.is_walkable(minotaur_start) or minotaur_start in self.level.all_safe_cells:
             raise ValueError(f"the Minotaur cannot start at {list(minotaur_start)}")
         if minotaur_start == start:
@@ -197,7 +217,9 @@ class Rules:
             player_path=tuple(entered),
             noise_at=noise_at,
             minotaur_heard=noise_at is not None
-            and hears(self.maze, noise_at, minotaur, self.settings.hearing_radius),
+            and hears(
+                self.maze, noise_at, minotaur, self.settings.hearing_radius, self.settings.through_walls
+            ),
             in_sight=line_of_sight(self.maze, minotaur, player, self.settings.sight_range),
             outcome=outcome,
         )

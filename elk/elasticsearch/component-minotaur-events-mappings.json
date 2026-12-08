@@ -304,6 +304,28 @@
         },
         "y": {
           "type": "long"
+        },
+        "metrics": {
+          "properties": {
+            "accuracy_at_gate": {
+              "type": "float"
+            },
+            "accuracy_mean": {
+              "type": "float"
+            },
+            "baseline_at_gate": {
+              "type": "float"
+            },
+            "production_at_gate": {
+              "type": "float"
+            },
+            "catch_rate": {
+              "type": "float"
+            },
+            "latency_p95_ms": {
+              "type": "float"
+            }
+          }
         }
       }
     }

@@ -84,15 +84,37 @@ def test_game_start_event_and_valid_starts(toy_level, stream):
 
 
 def test_starts_vary_across_games(level, rules, stream):
-    """FR-G-03, FR-G-17, FR-G-20 over 100 games on the committed level."""
+    """FR-G-03, FR-G-17, FR-G-20 over 100 games on the committed level, under
+    the Phase 2 rules (random exit, Minotaur anywhere)."""
+    phase2 = replace(rules, active_exit="random", start_radius=None)
     exits, starts, minotaurs = set(), set(), set()
     for seed in range(100):
-        s = make_session(level, stream, rules=rules, seed=seed)
+        s = make_session(level, stream, rules=phase2, seed=seed)
         exits.add(s.state.active_exit)
         starts.add(s.state.player)
         minotaurs.add(s.state.minotaur)
     assert exits == {0, 1, 2}
     assert len(starts) > 5 and len(minotaurs) > 30
+
+
+def test_committed_rules_start_the_minotaur_around_the_middle(level, rules, stream):
+    """Phase 4b: the furthest exit from the start cell, and the Minotaur within
+    minotaur.start_radius of the middle and still min_start_distance away."""
+    from mazecore import graph as g
+    from mazecore.spawn import maze_centre
+
+    centre = maze_centre(level.maze)
+    exits, minotaurs = set(), set()
+    for seed in range(100):
+        s = make_session(level, stream, rules=rules, seed=seed)
+        start, minotaur = s.state.player, s.state.minotaur
+        assert s.state.active_exit == s.rules.furthest_exit(start)
+        assert ((minotaur[0] - centre[0]) ** 2 + (minotaur[1] - centre[1]) ** 2) ** 0.5 <= rules.start_radius
+        assert g.bfs_distances(level.maze.graph, start)[minotaur] >= rules.min_start_distance
+        exits.add(s.state.active_exit)
+        minotaurs.add(minotaur)
+    assert exits == {0, 1, 2}  # Phase 4c: each exit is the furthest of four starts
+    assert len(minotaurs) > 15
 
 
 # --- the decision request (Appendix D, FR-G-04) ---------------------------------------------
@@ -132,9 +154,13 @@ def test_escape(toy_level, stream):
     session = make_session(toy_level, stream, player=(7, 3), minotaur=(1, 3), active_exit=1)
     tick = session.apply(decision(Direction.RIGHT), PlayerInput(Direction.DOWN, True))
     assert tick.ended and session.result == "escaped"
+    hidden = tick.state["minotaur"] is None  # out of sight on the last tick
+    minotaur = [session.state.minotaur[0], session.state.minotaur[1]]
     assert session.end_message() == {
         "type": "end", "result": "escaped", "tick": 1, "duration_s": 0.1, "exit_used": 1, "catch_cell": None,
+        "minotaur": minotaur,  # revealed once the game is over
     }  # fmt: skip
+    assert hidden
     (end,) = stream.events("game_end")
     assert end["result"] == "escaped" and end["exit_used"] == 1 and end["catch_x"] is None
     assert len(stream.events("prediction_outcome")) == 10
@@ -145,6 +171,7 @@ def test_catch(toy_level, stream):
     tick = session.apply(decision(Direction.LEFT), STILL)
     assert tick.ended and session.result == "caught"
     assert session.end_message()["catch_cell"] == [3, 3]
+    assert session.end_message()["minotaur"] is None  # only an escape reveals it
     (end,) = stream.events("game_end")
     assert (end["catch_x"], end["catch_y"], end["exit_used"]) == (3, 3, None)
 

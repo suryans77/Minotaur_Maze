@@ -1,0 +1,360 @@
+// Minotaur Maze model pipeline (SRS 6.3, FR-M-13 to FR-M-15).
+//
+//   fetch data from Elasticsearch -> train -> gates (quality, fun, latency)
+//     -> build minotaur:model-<build> -> push -> Ansible deploy -> verify
+//     -> model_deployed event
+//
+// Set it up as a third Pipeline job ("minotaur-model") on the same
+// repository with Script Path `Jenkinsfile.model`. Credentials, the same
+// ones the other jobs use: `elastic-password` (Secret text) and
+// `dockerhub-creds` (username + access token).
+//
+// Runs (FR-M-14): on a push that changes model/ or features/ (the GitHub
+// webhook starts every job; a push that changes neither ends at once as
+// NOT_BUILT), every night at 02:00, and by hand.
+//
+// Nothing is pushed or deployed unless every gate passes (SRS 4.4). A failed
+// gate fails the build in the "Gate verdict" stage with each gate's measured
+// value and reason in the log, and the model_trained event records them in
+// Elasticsearch. The image tag is model-<build>, never `latest`, so a deploy
+// always rolls out, and `kubectl -n minotaur rollout undo deployment/minotaur`
+// returns to the previous image (FR-M-15).
+//
+// GATE_TEST trains a controlled candidate (model/trainer: GATE_TESTS) that is
+// never published whatever its gates say: it demonstrates a blocked build
+// without manufacturing a failed real one. DRY_RUN stops after the verdict.
+
+pipeline {
+    agent any
+
+    triggers {
+        githubPush()
+        cron('0 2 * * *')
+    }
+
+    parameters {
+        choice(name: 'GATE_TEST', choices: ['none', 'untrained'],
+               description: 'Train a controlled gate-test candidate instead (never published)')
+        booleanParam(name: 'DRY_RUN', defaultValue: false,
+                     description: 'Fetch, train and run every gate, but never push or deploy')
+        string(name: 'ES_URL', defaultValue: 'http://host.docker.internal:9200',
+               description: 'Elasticsearch as seen from a container')
+    }
+
+    options {
+        skipDefaultCheckout()
+        disableConcurrentBuilds()
+        timestamps()
+        timeout(time: 40, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+    }
+
+    environment {
+        DOCKERHUB_NAMESPACE      = 'suryans77'
+        DOCKERHUB_CREDENTIALS_ID = 'dockerhub-creds'
+        NAMESPACE                = 'minotaur'
+
+        MODEL_TAG       = "model-${env.BUILD_NUMBER}"
+        MINOTAUR_IMAGE  = "${DOCKERHUB_NAMESPACE}/minotaur:model-${env.BUILD_NUMBER}"
+        // Local only, never pushed.
+        TRAINER_IMAGE   = "minotaur-trainer:${env.BUILD_NUMBER}"
+        CANDIDATE_IMAGE = "minotaur-candidate:${env.BUILD_NUMBER}"
+        CANDIDATE_NAME  = "minotaur-candidate-${env.BUILD_NUMBER}"
+
+        // Per-build outputs, archived at the end; model/artifacts is git- and docker-ignored.
+        ART = "model/artifacts/${env.BUILD_NUMBER}"
+
+        APP_URL           = 'http://localhost:8081/'
+        LOGSTASH_HTTP_URL = 'http://127.0.0.1:8095/'
+        BUILDKIT_PROGRESS = 'plain'
+        ANSIBLE_NOCOLOR   = '1'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                script {
+                    def scmVars = checkout scm
+                    env.GIT_COMMIT = scmVars.GIT_COMMIT
+                    env.RUN_PIPELINE = 'true'
+                    // FR-M-14: a push runs the pipeline only if it changed model/ or features/.
+                    def pushed = !currentBuild.getBuildCauses('com.cloudbees.jenkins.GitHubPushCause').isEmpty()
+                    if (pushed) {
+                        env.PREVIOUS = scmVars.GIT_PREVIOUS_SUCCESSFUL_COMMIT ?: ''
+                        def changed = sh(returnStatus: true, script: '''
+                            [ -z "$PREVIOUS" ] && exit 0      # no earlier successful run: run
+                            git diff --name-only "$PREVIOUS" "$GIT_COMMIT" -- model/ features/ | grep -q .
+                        ''') == 0
+                        if (!changed) {
+                            env.RUN_PIPELINE = 'false'
+                            currentBuild.result = 'NOT_BUILT'
+                            echo 'This push changed nothing under model/ or features/: no model build.'
+                        }
+                    }
+                }
+                echo "Model build ${env.MODEL_TAG} of commit ${env.GIT_COMMIT}"
+            }
+        }
+
+        stage('Build trainer') {
+            when { environment name: 'RUN_PIPELINE', value: 'true' }
+            steps {
+                // The test stage runs the trainer's and the feature module's tests first.
+                sh '''
+                    docker build --output type=cacheonly -f model/Dockerfile --target test .
+                    docker build -f model/Dockerfile -t "$TRAINER_IMAGE" .
+                    mkdir -p "$ART"
+                '''
+            }
+        }
+
+        // SRS 6.3 step 1, FR-M-06/07: step events of verified bot games in the
+        // configured window, purposeful styles split by game, aimless kept out.
+        stage('Fetch data') {
+            when { environment name: 'RUN_PIPELINE', value: 'true' }
+            steps {
+                withCredentials([string(credentialsId: 'elastic-password', variable: 'ELASTIC_PASSWORD')]) {
+                    sh '''
+                        set -eu
+                        docker run --rm --user "$(id -u):$(id -g)" \
+                          -v "$WORKSPACE/datasets/runs:/opt/minotaur/datasets/runs:ro" \
+                          -v "$WORKSPACE/$ART:/out" \
+                          -e ELASTIC_PASSWORD -e ES_URL="$ES_URL" \
+                          "$TRAINER_IMAGE" fetch --out /out/dataset.json.gz
+                    '''
+                }
+            }
+        }
+
+        stage('Train') {
+            when { environment name: 'RUN_PIPELINE', value: 'true' }
+            steps {
+                sh '''
+                    set -eu
+                    gate_test=""
+                    [ "$GATE_TEST" = none ] || gate_test="--gate-test $GATE_TEST"
+                    docker run --rm --user "$(id -u):$(id -g)" -v "$WORKSPACE/$ART:/out" "$TRAINER_IMAGE" \
+                      train --dataset /out/dataset.json.gz --out /out/model \
+                      --build "$BUILD_NUMBER" --commit "$GIT_COMMIT" $gate_test
+                '''
+            }
+        }
+
+        // FR-M-10 compares against the model in production: copy it out of the
+        // image the cluster runs now. An image without one (rule-based) leaves
+        // the directory empty, and the gate compares against the rule-based
+        // Minotaur's prediction, the nearest-exit rule.
+        stage('Production model') {
+            when { environment name: 'RUN_PIPELINE', value: 'true' }
+            steps {
+                sh '''
+                    set -eu
+                    sudo -n /usr/local/sbin/sync-minikube-kubeconfig
+                    image=$(kubectl -n "$NAMESPACE" get deployment/minotaur \
+                      -o jsonpath='{.spec.template.spec.containers[0].image}')
+                    echo "production minotaur image: $image"
+                    rm -rf "$ART/production" && mkdir -p "$ART/production"
+                    docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image"
+                    cid=$(docker create "$image")
+                    docker cp "$cid:/opt/minotaur/model/." "$ART/production/" 2>/dev/null \
+                      || echo "no /opt/minotaur/model in $image: production is the rule-based Minotaur"
+                    docker rm "$cid" >/dev/null
+                    ls -l "$ART/production"
+                '''
+            }
+        }
+
+        // Every gate runs, whatever the others say, so the log and the
+        // model_trained event show every measured value. The verdict stage
+        // below is the one that stops the build.
+        stage('Gates') {
+            when { environment name: 'RUN_PIPELINE', value: 'true' }
+            steps {
+                sh '''
+                    set -u
+                    docker run --rm --user "$(id -u):$(id -g)" -v "$WORKSPACE/$ART:/out" "$TRAINER_IMAGE" \
+                      gates --dataset /out/dataset.json.gz --model /out/model --production /out/production \
+                      --requests-out /out/requests.jsonl
+                    code=$?
+                    [ "$code" -le 1 ] || exit "$code"   # 2: could not run at all
+                    echo "quality / fun gates exit code: $code (the verdict decides)"
+                '''
+                // FR-M-12: the candidate image, under the minotaur pod's limits
+                // (k8s/minotaur.yaml), loaded like its share of 40 games.
+                sh '''
+                    set -eu
+                    rm -f minotaur/model/model.txt minotaur/model/metadata.json
+                    cp "$ART/model/model.txt" "$ART/model/metadata.json" minotaur/model/
+                    docker build -f minotaur/Dockerfile --build-arg BUILD_NUMBER="$BUILD_NUMBER" \
+                      --build-arg GIT_COMMIT="$GIT_COMMIT" -t "$CANDIDATE_IMAGE" .
+                    docker rm -f "$CANDIDATE_NAME" >/dev/null 2>&1 || true
+                    docker run -d --name "$CANDIDATE_NAME" --read-only --cpus 0.5 --memory 192m \
+                      "$CANDIDATE_IMAGE" >/dev/null
+                    # The load test shares the candidate's network namespace: no published port.
+                    set +e
+                    docker run --rm --network "container:$CANDIDATE_NAME" --user "$(id -u):$(id -g)" \
+                      -v "$WORKSPACE/$ART:/out" "$TRAINER_IMAGE" \
+                      latency --model /out/model --url http://127.0.0.1:8000 --requests /out/requests.jsonl \
+                      --wait 60
+                    code=$?
+                    [ "$code" -le 1 ] || docker logs --tail 40 "$CANDIDATE_NAME"
+                    set -e
+                    docker rm -f "$CANDIDATE_NAME" >/dev/null
+                    [ "$code" -le 1 ] || exit "$code"
+                '''
+            }
+        }
+
+        stage('Gate verdict') {
+            when { environment name: 'RUN_PIPELINE', value: 'true' }
+            steps {
+                // Exit 1 unless quality, fun and latency all passed (and never
+                // for a GATE_TEST candidate): nothing below runs.
+                sh 'docker run --rm -v "$WORKSPACE/$ART:/out:ro" "$TRAINER_IMAGE" verdict --model /out/model'
+            }
+        }
+
+        // The image that was load-tested, rebuilt with the final metadata (only
+        // the minotaur/model/ layer differs), tagged model-<build> (FR-M-13).
+        stage('Build image') {
+            when {
+                allOf {
+                    environment name: 'RUN_PIPELINE', value: 'true'
+                    expression { !params.DRY_RUN }
+                }
+            }
+            steps {
+                sh '''
+                    set -eu
+                    cp "$ART/model/model.txt" "$ART/model/metadata.json" minotaur/model/
+                    docker build -f minotaur/Dockerfile --build-arg BUILD_NUMBER="$BUILD_NUMBER" \
+                      --build-arg GIT_COMMIT="$GIT_COMMIT" -t "$MINOTAUR_IMAGE" .
+                    docker run --rm --entrypoint python "$MINOTAUR_IMAGE" -c \
+                      "import json; m = json.load(open('/opt/minotaur/model/metadata.json')); \
+                       assert m['model_version'] == '$MODEL_TAG', m['model_version']; print('baked in:', m['model_version'])"
+                '''
+            }
+        }
+
+        stage('Publish') {
+            when {
+                allOf {
+                    environment name: 'RUN_PIPELINE', value: 'true'
+                    expression { !params.DRY_RUN }
+                }
+            }
+            steps {
+                withCredentials([usernamePassword(credentialsId: env.DOCKERHUB_CREDENTIALS_ID,
+                                                  usernameVariable: 'DOCKERHUB_USER',
+                                                  passwordVariable: 'DOCKERHUB_TOKEN')]) {
+                    sh '''
+                        set -eu
+                        DOCKER_CONFIG=$(mktemp -d)
+                        export DOCKER_CONFIG
+                        trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+                        printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
+                        docker push "$MINOTAUR_IMAGE"
+                        docker logout
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy') {
+            when {
+                allOf {
+                    environment name: 'RUN_PIPELINE', value: 'true'
+                    expression { !params.DRY_RUN }
+                }
+            }
+            steps {
+                sh '''
+                    ansible-playbook -i ansible/inventory/hosts.yml ansible/deploy-model.yml \
+                      -e model_build="$BUILD_NUMBER" \
+                      -e dockerhub_namespace="$DOCKERHUB_NAMESPACE" \
+                      -e git_commit="$GIT_COMMIT"
+                '''
+            }
+        }
+
+        // The game server reports the model its decisions come from (api/info,
+        // shown in the game UI, FR-G-14) once it has asked the new pods.
+        stage('Verify') {
+            when {
+                allOf {
+                    environment name: 'RUN_PIPELINE', value: 'true'
+                    expression { !params.DRY_RUN }
+                }
+            }
+            steps {
+                sh '''
+                    set +x
+                    for attempt in $(seq 1 45); do
+                        info=$(curl -fsS --max-time 5 "${APP_URL}api/info" 2>/dev/null || true)
+                        if printf '%s' "$info" | grep -qF "\\"model_version\\":\\"$MODEL_TAG\\""; then
+                            echo "The game reports $MODEL_TAG (attempt $attempt): $info"
+                            exit 0
+                        fi
+                        sleep 2
+                    done
+                    echo "The game does not report $MODEL_TAG after 90 s: ${info:-(no answer)}"
+                    echo "Roll back with: kubectl -n $NAMESPACE rollout undo deployment/minotaur"
+                    exit 1
+                '''
+                // Deploy marker (SRS 6.3 step 5, Appendix B). Best effort, like app_deployed.
+                catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE') {
+                    sh '''
+                        set -eu
+                        docker run --rm "$TRAINER_IMAGE" event model_deployed --dry-run \
+                          --build "$BUILD_NUMBER" --model-version "$MODEL_TAG" --image "$MINOTAUR_IMAGE" \
+                          --commit "$GIT_COMMIT" > "$ART/model_deployed.json"
+                        curl -fsS --max-time 5 -H 'Content-Type: application/json' \
+                          --data-binary @"$ART/model_deployed.json" "$LOGSTASH_HTTP_URL" >/dev/null
+                        echo "model_deployed: $MINOTAUR_IMAGE"
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            script {
+                if (env.RUN_PIPELINE == 'true' && fileExists("${env.ART}/model/metadata.json")) {
+                    // model_trained, passed or blocked: the gates with their measured values.
+                    sh '''
+                        docker run --rm -v "$WORKSPACE/$ART:/out:ro" "$TRAINER_IMAGE" \
+                          event model_trained --model /out/model --dry-run > "$ART/model_trained.json" \
+                        && curl -fsS --max-time 5 -H 'Content-Type: application/json' \
+                          --data-binary @"$ART/model_trained.json" "$LOGSTASH_HTTP_URL" >/dev/null \
+                        && echo "model_trained recorded" \
+                        || echo "model_trained not recorded (is ELK running?)"
+                    '''
+                    archiveArtifacts artifacts: "${env.ART}/model/**", allowEmptyArchive: true, fingerprint: true
+                }
+                withEnv(["RUN_RESULT=${currentBuild.currentResult}",
+                         "RUN_DURATION_MS=${currentBuild.duration}",
+                         "RUN_COMMIT=${env.GIT_COMMIT ?: 'unknown'}"]) {
+                    sh '''
+                        ts=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
+                        RUN_DURATION_S=$(awk -v ms="$RUN_DURATION_MS" 'BEGIN { printf "%.1f", ms / 1000 }')
+                        body=$(printf '{"ts":"%s","event":"pipeline_run","service":"pipeline","job":"%s","build":"%s","result":"%s","duration_s":%s,"commit":"%s"}' \
+                          "$ts" "$JOB_NAME" "$BUILD_NUMBER" "$RUN_RESULT" "$RUN_DURATION_S" "$RUN_COMMIT")
+                        curl -fsS --max-time 5 -H 'Content-Type: application/json' \
+                          --data-binary "$body" "$LOGSTASH_HTTP_URL" >/dev/null \
+                          && echo "pipeline_run: $RUN_RESULT" \
+                          || echo "pipeline_run not recorded (is ELK running?)"
+                    '''
+                }
+            }
+        }
+        cleanup {
+            sh '''
+                docker rm -f "$CANDIDATE_NAME" >/dev/null 2>&1 || true
+                docker image rm "$CANDIDATE_IMAGE" "$MINOTAUR_IMAGE" "$TRAINER_IMAGE" >/dev/null 2>&1 || true
+                rm -f minotaur/model/model.txt minotaur/model/metadata.json
+                rm -rf "$ART/dataset.json.gz" "$ART/requests.jsonl"
+            '''
+        }
+    }
+}

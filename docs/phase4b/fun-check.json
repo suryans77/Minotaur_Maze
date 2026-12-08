@@ -1,0 +1,24 @@
+{
+ "model_version": "model-p4b-r3",
+ "name": "fun",
+ "passed": true,
+ "measured": {
+  "catch_rate": 0.4333,
+  "caught": 13,
+  "finished": 30,
+  "escaped": 17,
+  "timeout": 0,
+  "fallbacks": 0,
+  "by_style": {
+   "backtracker": 0.5333,
+   "exit_rusher": 0.3333
+  }
+ },
+ "threshold": {
+  "min_catch_rate": 0.4,
+  "max_catch_rate": 0.6,
+  "more_than_games": 29
+ },
+ "reasons": [],
+ "blocking": true
+}

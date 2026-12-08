@@ -1,0 +1,151 @@
+{
+ "minotaur": "artifacts/p4c/final/round2",
+ "games_per_combination": 200,
+ "full_sweep": true,
+ "selected": {
+  "speed": 0.7,
+  "player_speed": 0.71,
+  "sight_range": null,
+  "catch_rate": 0.495
+ },
+ "combinations": [
+  {
+   "speed": 0.7,
+   "player_speed": 0.71,
+   "sight_range": null,
+   "games": 200,
+   "catch_rate": 0.495,
+   "objective": 0.5,
+   "summary": {
+    "games": 200,
+    "finished": 200,
+    "escaped": 95,
+    "caught": 99,
+    "timeout": 6,
+    "incomplete": 0,
+    "catch_rate": 0.495,
+    "fallbacks": 0,
+    "errors": 0,
+    "model_version": [
+     "model-p4c-r2"
+    ],
+    "styles": {
+     "backtracker": {
+      "games": 100,
+      "finished": 100,
+      "escaped": 64,
+      "caught": 30,
+      "timeout": 6,
+      "incomplete": 0,
+      "catch_rate": 0.3,
+      "fallbacks": 0,
+      "errors": 0
+     },
+     "exit_rusher": {
+      "games": 100,
+      "finished": 100,
+      "escaped": 31,
+      "caught": 69,
+      "timeout": 0,
+      "incomplete": 0,
+      "catch_rate": 0.69,
+      "fallbacks": 0,
+      "errors": 0
+     }
+    }
+   }
+  },
+  {
+   "speed": 0.8,
+   "player_speed": 0.81,
+   "sight_range": null,
+   "games": 200,
+   "catch_rate": 0.535,
+   "objective": 3.5,
+   "summary": {
+    "games": 200,
+    "finished": 200,
+    "escaped": 92,
+    "caught": 107,
+    "timeout": 1,
+    "incomplete": 0,
+    "catch_rate": 0.535,
+    "fallbacks": 0,
+    "errors": 0,
+    "model_version": [
+     "model-p4c-r2"
+    ],
+    "styles": {
+     "backtracker": {
+      "games": 100,
+      "finished": 100,
+      "escaped": 61,
+      "caught": 38,
+      "timeout": 1,
+      "incomplete": 0,
+      "catch_rate": 0.38,
+      "fallbacks": 0,
+      "errors": 0
+     },
+     "exit_rusher": {
+      "games": 100,
+      "finished": 100,
+      "escaped": 31,
+      "caught": 69,
+      "timeout": 0,
+      "incomplete": 0,
+      "catch_rate": 0.69,
+      "fallbacks": 0,
+      "errors": 0
+     }
+    }
+   }
+  },
+  {
+   "speed": 0.9,
+   "player_speed": 0.91,
+   "sight_range": null,
+   "games": 200,
+   "catch_rate": 0.58,
+   "objective": 8.0,
+   "summary": {
+    "games": 200,
+    "finished": 200,
+    "escaped": 84,
+    "caught": 116,
+    "timeout": 0,
+    "incomplete": 0,
+    "catch_rate": 0.58,
+    "fallbacks": 0,
+    "errors": 0,
+    "model_version": [
+     "model-p4c-r2"
+    ],
+    "styles": {
+     "backtracker": {
+      "games": 100,
+      "finished": 100,
+      "escaped": 53,
+      "caught": 47,
+      "timeout": 0,
+      "incomplete": 0,
+      "catch_rate": 0.47,
+      "fallbacks": 0,
+      "errors": 0
+     },
+     "exit_rusher": {
+      "games": 100,
+      "finished": 100,
+      "escaped": 31,
+      "caught": 69,
+      "timeout": 0,
+      "incomplete": 0,
+      "catch_rate": 0.69,
+      "fallbacks": 0,
+      "errors": 0
+     }
+    }
+   }
+  }
+ ]
+}

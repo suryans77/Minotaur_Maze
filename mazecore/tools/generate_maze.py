@@ -24,10 +24,16 @@ Algorithm, for one seed:
 3. Place the three exits at fixed cells on the outer ring and run the full
    level validator from ``mazecore.maze``, with the settings in config/game.yaml.
    That includes the route-complexity rules, so a seed passes only if at
-   least ``start_cell_count`` cells have no straightforward way out.
+   least ``start_cell_count`` cells have no straightforward way out, and the
+   start-balance rule (Phase 4c), so the start cells can be shared out
+   evenly between the three exits by their furthest exit.
 
 Seeds are tried in order from ``BASE_SEED``; the first one whose level
-passes every check is used, and recorded in the file. The file holds only
+passes every check is used, and recorded in the file. ``EXIT_CELLS`` and
+``BASE_SEED`` come from the Phase 4c layout search
+(``docs/phase4c/exploration/``): of the layouts that pass every rule with
+the start cells shared out 4/4/4, this one spreads them furthest apart and
+has the clearest furthest exits and the longest routes. The file holds only
 topology (grid and exits). Safe zones and start cells are derived on load.
 
 ``--check`` rebuilds from the seed recorded in the file, so it verifies
@@ -63,15 +69,15 @@ from mazecore.maze import (
     walkable_graph,
 )
 
-BASE_SEED = 816
+BASE_SEED = 2238  # Phase 4c; the Phase 2 search started at 816 and kept 1048
 MAX_ATTEMPTS = 500
 ROOMS_X = ROOMS_Y = 12  # 2 * 12 + 1 = 25 cells per side, the FR-G-01 minimum
 TARGET_BRAID_RATIO = 0.15
-# One exit on the north edge, one low on each of the west and east edges: a
-# wide triangle, so no exit is favoured by the central starts. Exits must be
-# room cells (odd x and y); with 12 rooms per side there is no centre column,
-# so the north exit sits one cell west of the middle.
-EXIT_CELLS: tuple[Cell, ...] = ((11, 1), (1, 19), (23, 19))
+# Phase 4c: a pinwheel, one exit near a corner on each of the west, north and
+# south edges, so the furthest exit differs from start to start (the Phase 2
+# triangle, (11, 1), (1, 19), (23, 19), sent nine starts in ten to the same
+# exit). Exits must be room cells (odd x and y).
+EXIT_CELLS: tuple[Cell, ...] = ((1, 3), (21, 1), (17, 23))
 LEVEL_NAME = "Labyrinth"
 TOOL_PATH = "mazecore/tools/generate_maze.py"
 

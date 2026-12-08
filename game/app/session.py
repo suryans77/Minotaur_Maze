@@ -16,8 +16,9 @@ loop (``app.runtime``), so every rule here is testable without sockets:
 * ``game_end`` and the ten ``prediction_outcome`` events (Appendix B).
 
 The client only ever receives what ``welcome``, ``state_message`` and
-``end_message`` build: never the Minotaur's position out of sight, its mode,
-memory or predictions (Appendix E).
+``end_message`` build: never the Minotaur's position out of sight while the
+game is running (``end`` reveals it after an escape), its mode, memory or
+predictions (Appendix E).
 """
 
 from __future__ import annotations
@@ -93,10 +94,9 @@ class GameSession:
 
     def __post_init__(self) -> None:
         level, settings = self.rules.level, self.rules.settings
-        active_exit = self.rules.choose_active_exit(self.rng)
-        start = self.rules.choose_start_cell(self.rng)
+        active_exit, start = self.rules.choose_exit_and_start(self.rng)
         minotaur = choose_minotaur_start(
-            level, start, settings.min_start_distance, self.rng, self.policy.region
+            level, start, settings.min_start_distance, self.rng, self.policy.region, settings.start_radius
         )
         self.state = GameState(
             tick=0, player=start, minotaur=minotaur, active_exit=active_exit, start_cell=start
@@ -351,6 +351,8 @@ class GameSession:
             "duration_s": self.duration_s,
             "exit_used": state.active_exit if self.result == ESCAPED else None,
             "catch_cell": cell_list(state.catch_cell) if self.result == CAUGHT else None,
+            # Shown once the player has escaped: the game is over, so it changes nothing.
+            "minotaur": cell_list(state.minotaur) if self.result == ESCAPED else None,
         }
 
 

@@ -1,0 +1,285 @@
+{
+ "what": "Phase 4c layout search, second pass (layout_search2.py): seeds 816-2815 x 21 exit placements",
+ "maze_layouts": 42000,
+ "rejected_before_start_rules": {
+  "minotaur-region": 10934,
+  "braid-ratio": 294
+ },
+ "committed_rules_all_exits_dist20_turns10_dec5": {
+  "current": {
+   "any eligible": 44,
+   ">=1 per exit": 0,
+   ">=4 per exit": 0
+  },
+  "pinwheel": {
+   "any eligible": 71,
+   ">=1 per exit": 1,
+   ">=4 per exit": 0
+  },
+  "pinwheel2": {
+   "any eligible": 124,
+   ">=1 per exit": 4,
+   ">=4 per exit": 2
+  },
+  "pw_a": {
+   "any eligible": 32,
+   ">=1 per exit": 0,
+   ">=4 per exit": 0
+  },
+  "pw_b": {
+   "any eligible": 47,
+   ">=1 per exit": 1,
+   ">=4 per exit": 1
+  },
+  "pw_c": {
+   "any eligible": 75,
+   ">=1 per exit": 3,
+   ">=4 per exit": 1
+  },
+  "pw_d": {
+   "any eligible": 110,
+   ">=1 per exit": 2,
+   ">=4 per exit": 1
+  },
+  "pw_e": {
+   "any eligible": 49,
+   ">=1 per exit": 3,
+   ">=4 per exit": 2
+  },
+  "r0": {
+   "any eligible": 165,
+   ">=1 per exit": 6,
+   ">=4 per exit": 3
+  },
+  "r1": {
+   "any eligible": 42,
+   ">=1 per exit": 0,
+   ">=4 per exit": 0
+  },
+  "r10": {
+   "any eligible": 51,
+   ">=1 per exit": 0,
+   ">=4 per exit": 0
+  },
+  "r11": {
+   "any eligible": 94,
+   ">=1 per exit": 6,
+   ">=4 per exit": 2
+  },
+  "r2": {
+   "any eligible": 44,
+   ">=1 per exit": 0,
+   ">=4 per exit": 0
+  },
+  "r3": {
+   "any eligible": 42,
+   ">=1 per exit": 1,
+   ">=4 per exit": 0
+  },
+  "r4": {
+   "any eligible": 165,
+   ">=1 per exit": 4,
+   ">=4 per exit": 1
+  },
+  "r5": {
+   "any eligible": 122,
+   ">=1 per exit": 3,
+   ">=4 per exit": 0
+  },
+  "r6": {
+   "any eligible": 48,
+   ">=1 per exit": 0,
+   ">=4 per exit": 0
+  },
+  "r7": {
+   "any eligible": 41,
+   ">=1 per exit": 0,
+   ">=4 per exit": 0
+  },
+  "r8": {
+   "any eligible": 79,
+   ">=1 per exit": 0,
+   ">=4 per exit": 0
+  },
+  "r9": {
+   "any eligible": 110,
+   ">=1 per exit": 1,
+   ">=4 per exit": 0
+  },
+  "tri_corner_mid": {
+   "any eligible": 53,
+   ">=1 per exit": 1,
+   ">=4 per exit": 0
+  }
+ },
+ "layouts_with_4_eligible_starts_per_furthest_exit_by_rule_variant": {
+  "complexity_for=all dist=12 turns=6 junctions=3": 4555,
+  "complexity_for=all dist=12 turns=6 junctions=5": 174,
+  "complexity_for=all dist=12 turns=8 junctions=3": 544,
+  "complexity_for=all dist=12 turns=8 junctions=5": 42,
+  "complexity_for=all dist=12 turns=10 junctions=3": 58,
+  "complexity_for=all dist=12 turns=10 junctions=5": 13,
+  "complexity_for=all dist=16 turns=6 junctions=3": 4474,
+  "complexity_for=all dist=16 turns=6 junctions=5": 174,
+  "complexity_for=all dist=16 turns=8 junctions=3": 544,
+  "complexity_for=all dist=16 turns=8 junctions=5": 42,
+  "complexity_for=all dist=16 turns=10 junctions=3": 58,
+  "complexity_for=all dist=16 turns=10 junctions=5": 13,
+  "complexity_for=all dist=20 turns=6 junctions=3": 3796,
+  "complexity_for=all dist=20 turns=6 junctions=5": 169,
+  "complexity_for=all dist=20 turns=8 junctions=3": 541,
+  "complexity_for=all dist=20 turns=8 junctions=5": 42,
+  "complexity_for=all dist=20 turns=10 junctions=3": 58,
+  "complexity_for=all dist=20 turns=10 junctions=5": 13,
+  "complexity_for=furthest dist=12 turns=6 junctions=3": 28184,
+  "complexity_for=furthest dist=12 turns=6 junctions=5": 27467,
+  "complexity_for=furthest dist=12 turns=8 junctions=3": 26944,
+  "complexity_for=furthest dist=12 turns=8 junctions=5": 26006,
+  "complexity_for=furthest dist=12 turns=10 junctions=3": 21658,
+  "complexity_for=furthest dist=12 turns=10 junctions=5": 20451,
+  "complexity_for=furthest dist=16 turns=6 junctions=3": 26850,
+  "complexity_for=furthest dist=16 turns=6 junctions=5": 24472,
+  "complexity_for=furthest dist=16 turns=8 junctions=3": 24058,
+  "complexity_for=furthest dist=16 turns=8 junctions=5": 21594,
+  "complexity_for=furthest dist=16 turns=10 junctions=3": 16818,
+  "complexity_for=furthest dist=16 turns=10 junctions=5": 14852,
+  "complexity_for=furthest dist=20 turns=6 junctions=3": 18755,
+  "complexity_for=furthest dist=20 turns=6 junctions=5": 13959,
+  "complexity_for=furthest dist=20 turns=8 junctions=3": 14803,
+  "complexity_for=furthest dist=20 turns=8 junctions=5": 11077,
+  "complexity_for=furthest dist=20 turns=10 junctions=3": 8420,
+  "complexity_for=furthest dist=20 turns=10 junctions=5": 6470
+ },
+ "candidates_committed_rules": [
+  {
+   "seed": 2181,
+   "exits": "r0",
+   "eligible": 48,
+   "per_exit": [
+    16,
+    21,
+    11
+   ]
+  },
+  {
+   "seed": 1906,
+   "exits": "pinwheel2",
+   "eligible": 42,
+   "per_exit": [
+    13,
+    10,
+    19
+   ]
+  },
+  {
+   "seed": 1272,
+   "exits": "pw_c",
+   "eligible": 38,
+   "per_exit": [
+    15,
+    14,
+    9
+   ]
+  },
+  {
+   "seed": 2620,
+   "exits": "r0",
+   "eligible": 40,
+   "per_exit": [
+    11,
+    8,
+    21
+   ]
+  },
+  {
+   "seed": 1272,
+   "exits": "pw_e",
+   "eligible": 34,
+   "per_exit": [
+    12,
+    15,
+    7
+   ]
+  },
+  {
+   "seed": 2238,
+   "exits": "pw_e",
+   "eligible": 36,
+   "per_exit": [
+    7,
+    20,
+    9
+   ]
+  },
+  {
+   "seed": 2238,
+   "exits": "pw_d",
+   "eligible": 41,
+   "per_exit": [
+    7,
+    28,
+    6
+   ]
+  },
+  {
+   "seed": 2620,
+   "exits": "r11",
+   "eligible": 36,
+   "per_exit": [
+    11,
+    6,
+    19
+   ]
+  },
+  {
+   "seed": 2781,
+   "exits": "r0",
+   "eligible": 30,
+   "per_exit": [
+    15,
+    9,
+    6
+   ]
+  },
+  {
+   "seed": 1272,
+   "exits": "r11",
+   "eligible": 30,
+   "per_exit": [
+    5,
+    13,
+    12
+   ]
+  },
+  {
+   "seed": 2129,
+   "exits": "r4",
+   "eligible": 17,
+   "per_exit": [
+    5,
+    7,
+    5
+   ]
+  },
+  {
+   "seed": 2620,
+   "exits": "pinwheel2",
+   "eligible": 36,
+   "per_exit": [
+    5,
+    21,
+    10
+   ]
+  },
+  {
+   "seed": 1028,
+   "exits": "pw_b",
+   "eligible": 21,
+   "per_exit": [
+    4,
+    13,
+    4
+   ]
+  }
+ ]
+}

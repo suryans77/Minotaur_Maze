@@ -1,0 +1,66 @@
+{
+ "what": "Phase 4c layout search, first pass (layout_search.py): seeds 816-1815 x 13 exit placements x 12 settings, farthest-point start selection (not balanced)",
+ "rows": 156000,
+ "valid_levels": 3522,
+ "min_starts_per_furthest_exit_histogram_by_exits": {
+  "corners_n2_s": {
+   "0": 297,
+   "1": 6
+  },
+  "corners_n2_s13": {
+   "0": 249,
+   "2": 6,
+   "1": 6
+  },
+  "corners_s2_n": {
+   "0": 261,
+   "1": 6
+  },
+  "corners_s2_n13": {
+   "0": 243,
+   "1": 12
+  },
+  "current": {
+   "0": 162,
+   "2": 6,
+   "1": 12
+  },
+  "e2_w": {
+   "0": 252,
+   "1": 6
+  },
+  "pinwheel": {
+   "0": 237,
+   "1": 3,
+   "2": 3
+  },
+  "pinwheel2": {
+   "0": 504,
+   "2": 15,
+   "1": 27,
+   "3": 6
+  },
+  "sides_n_w_e_mid": {
+   "1": 9,
+   "0": 180
+  },
+  "sides_s_w_e_mid": {
+   "0": 210,
+   "2": 6,
+   "1": 6
+  },
+  "tri_n_sw_se": {
+   "0": 255,
+   "1": 12
+  },
+  "tri_s_nw_ne": {
+   "0": 249,
+   "2": 6,
+   "1": 6
+  },
+  "w2_e": {
+   "0": 252,
+   "1": 12
+  }
+ }
+}

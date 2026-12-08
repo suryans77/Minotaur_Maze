@@ -24,6 +24,7 @@ from mazecore.maze import (
     derive_level,
     load_settings,
     parse_maze,
+    route_complexity,
     validate_level,
 )
 from tools.generate_maze import Grid, build_level, carve_perfect_maze, to_json
@@ -70,7 +71,7 @@ def test_level_is_a_braid_maze_without_dead_ends(level):
 def test_fr_g_03_exactly_three_exits_at_the_designed_cells(level):
     maze = level.maze
     assert {c for c in maze.cells() if maze.char(c) == EXIT} == set(maze.exit_cells)
-    assert maze.exit_cells == ((11, 1), (1, 19), (23, 19))
+    assert maze.exit_cells == ((1, 3), (21, 1), (17, 23))
     assert [e.id for e in maze.exits] == [0, 1, 2]
 
 
@@ -179,7 +180,8 @@ def test_eligible_start_set_is_exactly_the_cells_meeting_every_start_rule(level)
     * recompute the fewest turns and the fewest junctions of any route with
       algorithms that share no code with the game's.
 
-    A cell must be eligible exactly when it passes all of them for all three exits."""
+    A cell must be eligible exactly when it passes all of them for all three exits
+    and one exit is strictly further from it than the other two (Phase 4c)."""
     maze, settings = level.maze, level.settings
     candidates = [
         c
@@ -187,9 +189,11 @@ def test_eligible_start_set_is_exactly_the_cells_meeting_every_start_rule(level)
         if all(maze.exit_distances[e.id][c] >= settings.min_start_distance for e in maze.exits)
     ]
     expected = set()
-    shared = 0
+    shared = ties = 0
     for cell in candidates:
-        ok = True
+        far = sorted((g.bfs_distances(maze.graph, e.cell)[cell] for e in maze.exits), reverse=True)
+        ok = far[0] > far[1]  # one furthest exit, by an independent BFS
+        ties += not ok
         for e in maze.exits:
             others = set(maze.exit_cells) - {e.cell}
             routes = g.two_distinct_routes(maze.route_graph(e.id), cell, e.cell)
@@ -215,10 +219,11 @@ def test_eligible_start_set_is_exactly_the_cells_meeting_every_start_rule(level)
             expected.add(cell)
     assert set(level.eligible_start_cells) == expected
     assert shared > 0  # routes sharing intermediate cells are counted as distinct
+    assert ties > 0  # the furthest-exit rule does leave some cells out
 
 
 def test_no_start_has_a_straightforward_way_out(level):
-    """For each of the 10 starts and each exit (the other two blocked), the
+    """For each of the 12 starts and each exit (the other two blocked), the
     independent searches confirm that even the easiest route is long, winding
     and full of decisions."""
     maze, settings = level.maze, level.settings
@@ -232,21 +237,43 @@ def test_no_start_has_a_straightforward_way_out(level):
 
 
 def test_exactly_the_configured_number_of_start_cells_are_chosen(level):
-    assert len(level.start_cells) == level.settings.start_cell_count == 10
+    assert len(level.start_cells) == level.settings.start_cell_count == 12
     assert set(level.start_cells) <= set(level.eligible_start_cells)
     assert list(level.start_cells) == sorted(level.start_cells, key=lambda c: (c[1], c[0]))
     assert derive_level(level.maze, level.settings).start_cells == level.start_cells  # deterministic
 
 
-def test_start_cells_are_spread_out(level):
-    """Farthest-point selection: the chosen cells are at least as far apart
-    (walking) as any unchosen eligible cell is from its nearest chosen one."""
+def test_start_cells_are_shared_out_evenly_between_the_exits(level):
+    """Phase 4c: under game.active_exit: furthest, each exit is the active exit
+    of four of the twelve starts (furthest exit by an independent BFS)."""
     maze = level.maze
-    dist = {s: g.bfs_distances(maze.graph, s) for s in level.start_cells}
-    closest_pair = min(dist[a][b] for a in level.start_cells for b in level.start_cells if a != b)
-    unchosen = set(level.eligible_start_cells) - set(level.start_cells)
-    farthest_left_out = max(min(dist[s][c] for s in level.start_cells) for c in unchosen)
-    assert closest_pair >= farthest_left_out
+    to_exit = [g.bfs_distances(maze.graph, e.cell) for e in maze.exits]
+    furthest = [max(range(3), key=lambda i: to_exit[i][s]) for s in level.start_cells]
+    assert sorted(furthest) == [0] * 4 + [1] * 4 + [2] * 4
+
+
+def test_start_cells_are_the_balanced_farthest_point_selection(level):
+    """The documented rule, re-implemented here: the most complex cell first,
+    then each time the cell farthest (walking) from every chosen cell among
+    the eligible cells of the exits with the fewest chosen so far."""
+    maze = level.maze
+    eligible = sorted(level.eligible_start_cells, key=lambda c: (c[1], c[0]))
+    to_exit = [g.bfs_distances(maze.graph, e.cell) for e in maze.exits]
+    furthest = {c: max(range(3), key=lambda i: to_exit[i][c]) for c in eligible}
+    complexity = {c: route_complexity(maze, c) for c in eligible}
+    chosen = [max(eligible, key=lambda c: complexity[c])]
+    while len(chosen) < level.settings.start_cell_count:
+        left = [c for c in eligible if c not in chosen]
+        count = {i: sum(furthest[s] == i for s in chosen) for i in range(3)}
+        fewest = min(count[furthest[c]] for c in left)
+        gap = {c: min(g.bfs_distances(maze.graph, s)[c] for s in chosen) for c in left}
+        chosen.append(
+            max((c for c in left if count[furthest[c]] == fewest), key=lambda c: (gap[c], complexity[c]))
+        )
+    assert set(level.start_cells) == set(chosen)
+    # Spread out: no two starts share a cell, and the twelve cover rows and
+    # columns across the middle of the maze, not one corner of it.
+    assert len({s[0] for s in chosen}) >= 6 and len({s[1] for s in chosen}) >= 6
 
 
 def test_all_three_exits_are_reachable_from_every_start_as_endpoints(level):
@@ -258,7 +285,7 @@ def test_all_three_exits_are_reachable_from_every_start_as_endpoints(level):
 
 def test_level_is_reproducible_from_its_seed(level):
     """The committed file is exactly what the generator produces for its seed."""
-    assert level.maze.seed == 1048
+    assert level.maze.seed == 2238
     assert to_json(build_level(level.maze.seed)) == DEFAULT_MAZE_PATH.read_text(encoding="utf-8")
 
 

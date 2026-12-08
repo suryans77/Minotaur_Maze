@@ -1,0 +1,20 @@
+# Deploy one model build to the cluster (SRS 6.3 step 5, FR-M-13): only the
+# minotaur Deployment changes, to <dockerhub_namespace>/minotaur:model-<N>.
+# Called by Jenkinsfile.model after every gate passed and the image is pushed:
+#
+#   ansible-playbook -i ansible/inventory/hosts.yml ansible/deploy-model.yml \
+#     -e model_build=<N> -e dockerhub_namespace=<name> -e git_commit=<sha>
+#
+# Rollback (FR-M-15): kubectl -n minotaur rollout undo deployment/minotaur
+# Needs no sudo password.
+- name: Deploy a minotaur model image
+  hosts: localhost
+  gather_facts: true
+  gather_subset: [min]
+  vars:
+    deploy_model_image: "{{ dockerhub_namespace }}/minotaur:model-{{ model_build }}"
+  tasks:
+    - name: Roll out the model
+      ansible.builtin.import_role:
+        name: deploy
+        tasks_from: model

@@ -1,10 +1,11 @@
 [project]
 name = "minotaur-service"
 version = "0.1.0"
-description = "Minotaur Maze Minotaur service: the stateless decision API (rule-based until Phase 4)"
+description = "Minotaur Maze Minotaur service: the stateless decision API (ML Minotaur with a model, rule-based without)"
 requires-python = ">=3.11,<3.12"
 dependencies = [
     "fastapi>=0.115",
+    "minotaur-features",  # shared feature extraction and model loading (FR-M-23), path dependency below
     "mazecore",  # shared core (SRS Appendix A): level, rules, rule-based policy, event envelope
     "uvicorn[standard]>=0.32",
 ]
@@ -21,6 +22,7 @@ package = false
 
 [tool.uv.sources]
 mazecore = { path = "../mazecore", editable = true }
+minotaur-features = { path = "../features", editable = true }
 
 [tool.pytest.ini_options]
 testpaths = ["test"]

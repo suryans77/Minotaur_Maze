@@ -27,3 +27,8 @@ htmlcov/
 *.swp
 .DS_Store
 Thumbs.db
+
+# A trained model is baked into the minotaur image from here by the pipelines
+# (minotaur/Dockerfile); models are versioned as images, never committed.
+minotaur/model/*
+!minotaur/model/README.md

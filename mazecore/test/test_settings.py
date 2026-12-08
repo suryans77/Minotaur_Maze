@@ -27,7 +27,7 @@ COMMITTED = {
     "min_start_distance": 20,
     "min_route_turns": 10,
     "min_route_decisions": 5,
-    "start_cell_count": 10,
+    "start_cell_count": 12,
 }
 
 
@@ -51,10 +51,10 @@ def test_committed_config_holds_the_expected_values():
 
 
 def test_loader_reads_settings_from_the_config_file(tmp_path, level):
-    path = write_config(tmp_path, min_start_distance=29)
+    path = write_config(tmp_path, min_start_distance=33)
     loaded = load_level(config_path=path)
-    assert loaded.settings.min_start_distance == 29
-    assert loaded.eligible_start_cells == with_settings(level, min_start_distance=29).eligible_start_cells
+    assert loaded.settings.min_start_distance == 33
+    assert loaded.eligible_start_cells == with_settings(level, min_start_distance=33).eligible_start_cells
     assert len(loaded.eligible_start_cells) < len(level.eligible_start_cells)
 
 
@@ -62,14 +62,14 @@ def test_loader_reads_settings_from_the_config_file(tmp_path, level):
 
 
 def test_raising_min_start_distance_shrinks_the_eligible_set(level):
-    farther = with_settings(level, min_start_distance=29)
+    farther = with_settings(level, min_start_distance=33)
     assert codes(farther) == set()
     assert set(farther.eligible_start_cells) < set(level.eligible_start_cells)
     maze = level.maze
-    assert all(maze.exit_distances[e.id][s] >= 29 for s in farther.eligible_start_cells for e in maze.exits)
+    assert all(maze.exit_distances[e.id][s] >= 33 for s in farther.eligible_start_cells for e in maze.exits)
     # The cells that dropped out are exactly those now too close to some exit.
     dropped = set(level.eligible_start_cells) - set(farther.eligible_start_cells)
-    assert all(min(maze.exit_distances[e.id][s] for e in maze.exits) < 29 for s in dropped)
+    assert all(min(maze.exit_distances[e.id][s] for e in maze.exits) < 33 for s in dropped)
 
 
 def test_min_start_distance_too_large_for_the_maze_leaves_no_start(level):
@@ -93,9 +93,10 @@ def test_min_start_distance_below_the_srs_value_fails(level):
 )
 def test_raising_a_complexity_threshold_drops_exactly_the_cells_below_it(level, key, table):
     stricter = with_settings(level, **{key: getattr(level.settings, key) + 1})
-    # The 25 x 25 level has little slack: one step stricter leaves fewer than
-    # start_cell_count cells, and that shortfall must be the only violation.
-    assert codes(stricter) <= {"start-count", "start-empty"}
+    # The 25 x 25 level has little slack: one step stricter leaves too few
+    # cells for some exit (Phase 4c: the start cells can no longer be shared
+    # out evenly) or too few overall, and that shortfall must be the only violation.
+    assert codes(stricter) <= {"start-count", "start-empty", "start-balance"}
     assert set(stricter.eligible_start_cells) < set(level.eligible_start_cells)
     per_exit = getattr(level.maze, table)
     threshold = getattr(level.settings, key)
@@ -124,13 +125,15 @@ def test_complexity_thresholds_too_high_for_the_maze_leave_no_start(level):
 
 
 def test_start_cell_count_sets_how_many_starts_are_chosen(level):
-    for count in (1, 5, len(level.eligible_start_cells)):
+    for count in (1, 5, 12):
         changed = with_settings(level, start_cell_count=count)
         assert len(changed.start_cells) == count
         assert codes(changed) == set()
-    assert set(with_settings(level, start_cell_count=len(level.eligible_start_cells)).start_cells) == set(
-        level.eligible_start_cells
-    )
+    # Every eligible cell: most of them have the same furthest exit, so the
+    # set cannot be shared out evenly between the exits (Phase 4c).
+    everything = with_settings(level, start_cell_count=len(level.eligible_start_cells))
+    assert set(everything.start_cells) == set(level.eligible_start_cells)
+    assert codes(everything) == {"start-balance"}
 
 
 def test_start_cell_count_above_the_eligible_cells_fails(level):

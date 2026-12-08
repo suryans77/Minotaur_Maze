@@ -1,0 +1,74 @@
+# Deploy a model image (SRS 6.3 step 5, FR-M-13, FR-M-15): roll the minotaur
+# Deployment to <dockerhub_namespace>/minotaur:model-<model_build>, a model
+# that passed every gate in Jenkinsfile.model. Only the minotaur Deployment
+# changes; game and frontend keep running.
+#
+# The rollout is a RollingUpdate with maxUnavailable 0 and readiness on
+# /health (k8s/minotaur.yaml, FR-D-16/17): a model that does not load never
+# becomes ready, so the old pods keep serving and the rollout times out here.
+# The previous ReplicaSet stays in the rollout history (revisionHistoryLimit
+# 5), so one command rolls back (FR-M-15):
+#
+#   kubectl -n minotaur rollout undo deployment/minotaur
+#
+# The next app pipeline deploy pins minotaur to its own build tag again; that
+# image carries the production model forward (Jenkinsfile, "Production model").
+
+- name: Check the inputs
+  ansible.builtin.assert:
+    that:
+      - (model_build | default('') | string) is match('^[0-9]+$')
+      - dockerhub_namespace | default('') is match('^[a-z0-9]+([._-][a-z0-9]+)*$')
+      - (git_commit | default('') | string) is match('^[0-9a-f]{7,40}$')
+    fail_msg: >-
+      Need -e model_build=<Jenkins build number of the model pipeline> (digits only, got
+      '{{ model_build | default('') }}'), -e dockerhub_namespace=<Docker Hub account> and
+      -e git_commit=<commit>. The tag is always model-<build>, never `latest`.
+    quiet: true
+
+- name: Refresh the Jenkins kubeconfig
+  ansible.builtin.command:
+    argv: [sudo, -n, "{{ deploy_kubeconfig_sync }}"]
+  changed_when: false
+  when: deploy_sync_jenkins_kubeconfig | bool
+
+- name: Read the image the minotaur Deployment runs now
+  ansible.builtin.command:
+    argv: ["{{ kubectl_bin }}", --namespace, "{{ app_namespace }}", get, deployment/minotaur,
+           --output, "jsonpath={.spec.template.spec.containers[0].image}"]
+  changed_when: false
+  register: deploy_model_before
+
+- name: Record why this revision exists (shown by kubectl rollout history)
+  ansible.builtin.command:
+    argv: ["{{ kubectl_bin }}", --namespace, "{{ app_namespace }}", annotate, deployment/minotaur, --overwrite,
+           "kubernetes.io/change-cause=model-{{ model_build }}: model pipeline build {{ model_build }}, commit {{ git_commit[:12] }}"]
+  changed_when: true
+
+- name: Roll out the model image
+  ansible.builtin.command:
+    argv: ["{{ kubectl_bin }}", --namespace, "{{ app_namespace }}", set, image, deployment/minotaur,
+           "minotaur={{ deploy_model_image }}"]
+  register: deploy_model_set
+  changed_when: deploy_model_set.stdout is search('image updated')
+
+- name: Wait for the rollout
+  ansible.builtin.command:
+    argv: ["{{ kubectl_bin }}", --namespace, "{{ app_namespace }}", rollout, status, deployment/minotaur,
+           "--timeout={{ deploy_rollout_timeout }}"]
+  changed_when: false
+
+- name: Read the running image
+  ansible.builtin.command:
+    argv: ["{{ kubectl_bin }}", --namespace, "{{ app_namespace }}", get, deployment/minotaur,
+           --output, "jsonpath={.spec.template.spec.containers[0].image}"]
+  changed_when: false
+  register: deploy_model_after
+
+- name: The minotaur Deployment runs the model image
+  ansible.builtin.assert:
+    that: deploy_model_after.stdout == deploy_model_image
+    fail_msg: "Running {{ deploy_model_after.stdout }}; expected {{ deploy_model_image }}"
+    success_msg: >-
+      Running {{ deploy_model_after.stdout }} (was {{ deploy_model_before.stdout }}).
+      Roll back with: kubectl -n {{ app_namespace }} rollout undo deployment/minotaur

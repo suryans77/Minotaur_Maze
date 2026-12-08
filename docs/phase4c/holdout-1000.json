@@ -1,0 +1,11 @@
+{
+ "what": "1,000 games (500 per purposeful style) from seeds never used for any choice (1100000 upward), committed rules and level (Phase 4c)",
+ "seed": 1100000,
+ "games_per_style": 500,
+ "results": {
+  "model-p4c-r2, path prediction (committed policy)": {"catch_rate": 0.569, "caught": 569, "finished": 1000, "timeout": 1, "styles": {"backtracker": 0.446, "exit_rusher": 0.692}},
+  "model-p4c-r2, Phase 4b guarding (path prediction off)": {"catch_rate": 0.458, "caught": 458, "finished": 1000, "styles": {"backtracker": 0.228, "exit_rusher": 0.688}},
+  "round 1 (model-p4c-r1), path prediction": {"catch_rate": 0.465, "caught": 465, "finished": 1000, "styles": {"backtracker": 0.25, "exit_rusher": 0.68}},
+  "rule-based Minotaur": {"catch_rate": 0.259, "caught": 259, "finished": 1000, "styles": {"backtracker": 0.112, "exit_rusher": 0.406}}
+ }
+}

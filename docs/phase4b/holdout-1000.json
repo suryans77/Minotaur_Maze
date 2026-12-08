@@ -1,0 +1,122 @@
+{
+ "seed": 1100000,
+ "games_per_style": 500,
+ "note": "fresh seeds, never used to choose settings or the training round",
+ "rule_based": {
+  "games": 1000,
+  "finished": 1000,
+  "escaped": 767,
+  "caught": 233,
+  "timeout": 0,
+  "incomplete": 0,
+  "catch_rate": 0.233,
+  "fallbacks": 0,
+  "errors": 0,
+  "model_version": [
+   "rule-based"
+  ],
+  "styles": {
+   "backtracker": {
+    "games": 500,
+    "finished": 500,
+    "escaped": 451,
+    "caught": 49,
+    "timeout": 0,
+    "incomplete": 0,
+    "catch_rate": 0.098,
+    "fallbacks": 0,
+    "errors": 0
+   },
+   "exit_rusher": {
+    "games": 500,
+    "finished": 500,
+    "escaped": 316,
+    "caught": 184,
+    "timeout": 0,
+    "incomplete": 0,
+    "catch_rate": 0.368,
+    "fallbacks": 0,
+    "errors": 0
+   }
+  },
+  "decision_p95_ms": 0.134
+ },
+ "model-p4b": {
+  "games": 1000,
+  "finished": 1000,
+  "escaped": 706,
+  "caught": 294,
+  "timeout": 0,
+  "incomplete": 0,
+  "catch_rate": 0.294,
+  "fallbacks": 0,
+  "errors": 0,
+  "model_version": [
+   "model-p4b"
+  ],
+  "styles": {
+   "backtracker": {
+    "games": 500,
+    "finished": 500,
+    "escaped": 395,
+    "caught": 105,
+    "timeout": 0,
+    "incomplete": 0,
+    "catch_rate": 0.21,
+    "fallbacks": 0,
+    "errors": 0
+   },
+   "exit_rusher": {
+    "games": 500,
+    "finished": 500,
+    "escaped": 311,
+    "caught": 189,
+    "timeout": 0,
+    "incomplete": 0,
+    "catch_rate": 0.378,
+    "fallbacks": 0,
+    "errors": 0
+   }
+  },
+  "decision_p95_ms": 0.387
+ },
+ "model-p4b-r3": {
+  "games": 1000,
+  "finished": 1000,
+  "escaped": 681,
+  "caught": 319,
+  "timeout": 0,
+  "incomplete": 0,
+  "catch_rate": 0.319,
+  "fallbacks": 0,
+  "errors": 0,
+  "model_version": [
+   "model-p4b-r3"
+  ],
+  "styles": {
+   "backtracker": {
+    "games": 500,
+    "finished": 500,
+    "escaped": 370,
+    "caught": 130,
+    "timeout": 0,
+    "incomplete": 0,
+    "catch_rate": 0.26,
+    "fallbacks": 0,
+    "errors": 0
+   },
+   "exit_rusher": {
+    "games": 500,
+    "finished": 500,
+    "escaped": 311,
+    "caught": 189,
+    "timeout": 0,
+    "incomplete": 0,
+    "catch_rate": 0.378,
+    "fallbacks": 0,
+    "errors": 0
+   }
+  },
+  "decision_p95_ms": 0.374
+ }
+}

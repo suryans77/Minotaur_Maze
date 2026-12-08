@@ -1,0 +1,8 @@
+# rusher_bound.py on the Phase 4c level: share of (start cell, Minotaur start) pairs in which a
+# Minotaur told the start and the exit can reach a cell of the exit rusher's real path no later
+# than the rusher. Furthest exit; Minotaur start radius; Minotaur/player speeds.
+furthest None 0.7/0.71:0.531 0.8/0.81:0.531 0.9/0.91:0.531
+furthest 4 0.7/0.71:0.672 0.8/0.81:0.672 0.9/0.91:0.679
+furthest 6 0.7/0.71:0.696 0.8/0.81:0.696 0.9/0.91:0.699
+furthest 8 0.7/0.71:0.697 0.8/0.81:0.697 0.9/0.91:0.700
+furthest 10 0.7/0.71:0.630 0.8/0.81:0.630 0.9/0.91:0.631

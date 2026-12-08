@@ -1,0 +1,26 @@
+{"model": "round1", "variant": "rule_based", "catch_rate": 0.28, "caught": 280, "finished": 1000, "styles": {"backtracker": 0.124, "exit_rusher": 0.436}, "note": "rule-based Minotaur, same games"}
+{"model": "round1", "variant": "guard", "catch_rate": 0.415, "caught": 415, "finished": 1000, "styles": {"backtracker": 0.162, "exit_rusher": 0.668}, "note": "Phase 4b policy: guard the predicted exit"}
+{"model": "round1", "variant": "route_model", "catch_rate": 0.407, "caught": 407, "finished": 1000, "styles": {"backtracker": 0.146, "exit_rusher": 0.668}, "note": "guard + learned approach (route) model, exp_route.py"}
+{"model": "round1", "variant": "avoid", "catch_rate": 0.375, "caught": 375, "finished": 1000, "styles": {"backtracker": 0.082, "exit_rusher": 0.668}, "note": "predict a detour around where the player saw the Minotaur (radius 3)"}
+{"model": "round1", "variant": "avoid-r2", "catch_rate": 0.372, "caught": 372, "finished": 1000, "styles": {"backtracker": 0.076, "exit_rusher": 0.668}}
+{"model": "round1", "variant": "avoid-r4", "catch_rate": 0.379, "caught": 379, "finished": 1000, "styles": {"backtracker": 0.09, "exit_rusher": 0.668}}
+{"model": "round1", "variant": "avoid-d8", "catch_rate": 0.375, "caught": 375, "finished": 1000, "styles": {"backtracker": 0.082, "exit_rusher": 0.668}, "note": "only sightings within 8 steps"}
+{"model": "round1", "variant": "plan-uniform-noelim", "catch_rate": 0.432, "caught": 432, "finished": 1000, "styles": {"backtracker": 0.186, "exit_rusher": 0.678}, "note": "path prediction from the possible start cells, no elimination"}
+{"model": "round1", "variant": "plan-ml-noelim", "catch_rate": 0.432, "caught": 432, "finished": 1000, "styles": {"backtracker": 0.186, "exit_rusher": 0.678}}
+{"model": "round1", "variant": "plan-uniform", "catch_rate": 0.438, "caught": 438, "finished": 1000, "styles": {"backtracker": 0.198, "exit_rusher": 0.678}, "note": "+ drop paths it would see the player on"}
+{"model": "round1", "variant": "plan-ml", "catch_rate": 0.438, "caught": 438, "finished": 1000, "styles": {"backtracker": 0.198, "exit_rusher": 0.678}, "note": "paths weighted by the exit model"}
+{"model": "round1", "variant": "plan-ml-s0", "catch_rate": 0.438, "caught": 438, "finished": 1000, "styles": {"backtracker": 0.198, "exit_rusher": 0.678}}
+{"model": "round1", "variant": "plan-ml-s4", "catch_rate": 0.432, "caught": 432, "finished": 1000, "styles": {"backtracker": 0.186, "exit_rusher": 0.678}}
+{"model": "round1", "variant": "plan-uniform-noelim-meet", "catch_rate": 0.469, "caught": 469, "finished": 1000, "styles": {"backtracker": 0.26, "exit_rusher": 0.678}}
+{"model": "round1", "variant": "plan-uniform-meet", "catch_rate": 0.475, "caught": 475, "finished": 1000, "styles": {"backtracker": 0.272, "exit_rusher": 0.678}, "note": "+ meet the player on the path after an old observation: the committed policy"}
+{"model": "round1", "variant": "path", "catch_rate": 0.475, "caught": 475, "finished": 1000, "styles": {"backtracker": 0.272, "exit_rusher": 0.678}, "note": "the committed mazecore.intercept, same games"}
+{"model": "round1", "variant": "share", "catch_rate": 0.493, "caught": 493, "finished": 1000, "styles": {"backtracker": 0.308, "exit_rusher": 0.678}, "note": "exit probabilities x share of possible starts per exit"}
+{"model": "round1", "variant": "share-a5", "catch_rate": 0.475, "caught": 475, "finished": 1000, "styles": {"backtracker": 0.272, "exit_rusher": 0.678}}
+{"model": "round1", "variant": "share-a20", "catch_rate": 0.504, "caught": 504, "finished": 1000, "styles": {"backtracker": 0.33, "exit_rusher": 0.678}}
+{"model": "round1", "variant": "share-u", "catch_rate": 0.492, "caught": 492, "finished": 1000, "styles": {"backtracker": 0.306, "exit_rusher": 0.678}}
+{"model": "round1", "variant": "oracle-exit", "catch_rate": 0.538, "styles": {"backtracker": 0.396, "exit_rusher": 0.68}, "note": "diagnostic that cheats: told the true exit (oracle.py)"}
+{"model": "round2", "variant": "path", "catch_rate": 0.567, "caught": 567, "finished": 1000, "styles": {"backtracker": 0.454, "exit_rusher": 0.68}}
+{"model": "round2", "variant": "share", "catch_rate": 0.565, "caught": 565, "finished": 1000, "styles": {"backtracker": 0.45, "exit_rusher": 0.68}}
+{"model": "round2", "variant": "share-a20", "catch_rate": 0.559, "caught": 559, "finished": 1000, "styles": {"backtracker": 0.438, "exit_rusher": 0.68}}
+{"model": "round1", "variant": "guard4b", "catch_rate": 0.415, "caught": 415, "finished": 1000, "styles": {"backtracker": 0.162, "exit_rusher": 0.668}, "note": "committed code with path prediction switched off (Phase 4b behaviour); same as 'guard' above"}
+{"model": "round2", "variant": "guard4b", "catch_rate": 0.465, "caught": 465, "finished": 1000, "styles": {"backtracker": 0.256, "exit_rusher": 0.674}}

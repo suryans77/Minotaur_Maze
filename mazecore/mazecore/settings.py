@@ -10,12 +10,22 @@ Section     Key                       Meaning
 loop        ``tick_rate``             ticks per second (FR-G-12)
 game        ``max_duration_seconds``  time limit; a game still running then is
                                       a ``timeout`` (FR-G-18)
+game        ``active_exit``           ``random``: one of the exits, uniformly
+                                      at random; ``furthest``: the exit
+                                      furthest from the player's start cell by
+                                      walkable path, ties to the lowest id
+                                      (FR-G-03)
 player      ``speed``                 moves per tick, 0 < speed <= 1, at most
                                       two decimals; scheduled like the
-                                      Minotaur's (FR-G-06)
+                                      Minotaur's, and always greater than
+                                      ``minotaur.speed`` (FR-G-06)
 player      ``run_speed``             cells per move while running (FR-G-06)
-noise       ``hearing_radius``        walking-path cells a run is heard
+noise       ``hearing_radius``        cells within which a run is heard
                                       (FR-G-07)
+noise       ``through_walls``         false: the radius is the shortest
+                                      walkable path, so sound follows the
+                                      corridors; true: straight-line distance,
+                                      so sound passes through walls
 minotaur    ``sight_range``           cells along a corridor, null = unlimited
                                       (FR-G-08)
 minotaur    ``max_idle_seconds``      longest the Minotaur may stand still
@@ -27,6 +37,10 @@ minotaur    ``memory_seconds``        how long a sighting or noise counts as
 minotaur    ``min_start_distance``    fewest moves, by shortest walkable path,
                                       from the player's start to the
                                       Minotaur's (FR-G-20)
+minotaur    ``start_radius``          null: the Minotaur may start on any
+                                      eligible cell (FR-G-20); a number: only
+                                      on one within that many cells, straight
+                                      line, of the middle of the maze
 ==========  ========================  =========================================
 """
 
@@ -43,13 +57,15 @@ from mazecore.maze import DEFAULT_CONFIG_PATH, SettingsError
 
 SECTIONS: dict[str, frozenset[str]] = {
     "loop": frozenset({"tick_rate"}),
-    "game": frozenset({"max_duration_seconds"}),
+    "game": frozenset({"max_duration_seconds", "active_exit"}),
     "player": frozenset({"speed", "run_speed"}),
-    "noise": frozenset({"hearing_radius"}),
+    "noise": frozenset({"hearing_radius", "through_walls"}),
     "minotaur": frozenset(
-        {"sight_range", "max_idle_seconds", "speed", "memory_seconds", "min_start_distance"}
+        {"sight_range", "max_idle_seconds", "speed", "memory_seconds", "min_start_distance", "start_radius"}
     ),
 }
+RANDOM_EXIT, FURTHEST_EXIT = "random", "furthest"
+ACTIVE_EXIT_RULES = (RANDOM_EXIT, FURTHEST_EXIT)
 SPEED_SCALE = 100  # the speed is counted exactly in hundredths (SRS 4.2, "Minotaur speed")
 
 
@@ -65,6 +81,11 @@ class RuleSettings:
     min_start_distance: int
     max_duration_seconds: float
     player_speed: float = 1.0
+    # The defaults are the Phase 2 rules, so settings built in code without
+    # them (test fixtures) keep the original game.
+    active_exit: str = RANDOM_EXIT
+    through_walls: bool = False
+    start_radius: float | None = None
 
     @property
     def player_speed_hundredths(self) -> int:
@@ -127,6 +148,20 @@ def parse_rule_settings(config: Any) -> RuleSettings:
     sight = minotaur["sight_range"]
     speed = _speed(minotaur["speed"], "minotaur.speed")
     player_speed = _speed(config["player"]["speed"], "player.speed")
+    if player_speed <= speed:
+        raise SettingsError(
+            f"player.speed ({player_speed}) must be greater than minotaur.speed ({speed}): "
+            "the player is always faster than the Minotaur"
+        )
+    active_exit = config["game"]["active_exit"]
+    if active_exit not in ACTIVE_EXIT_RULES:
+        raise SettingsError(f"game.active_exit must be one of {list(ACTIVE_EXIT_RULES)}, got {active_exit!r}")
+    through_walls = config["noise"]["through_walls"]
+    if not isinstance(through_walls, bool):
+        raise SettingsError(f"noise.through_walls must be true or false, got {through_walls!r}")
+    start_radius = minotaur["start_radius"]
+    if start_radius is not None:
+        start_radius = _positive(start_radius, "minotaur.start_radius")
 
     settings = RuleSettings(
         player_speed=player_speed,
@@ -139,6 +174,9 @@ def parse_rule_settings(config: Any) -> RuleSettings:
         memory_seconds=_positive(minotaur["memory_seconds"], "minotaur.memory_seconds"),
         min_start_distance=_int(minotaur["min_start_distance"], "minotaur.min_start_distance", 1),
         max_duration_seconds=_positive(config["game"]["max_duration_seconds"], "game.max_duration_seconds"),
+        active_exit=active_exit,
+        through_walls=through_walls,
+        start_radius=start_radius,
     )
     for name, ticks in (
         ("minotaur.max_idle_seconds", settings.max_idle_ticks),

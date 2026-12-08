@@ -1,0 +1,89 @@
+{
+  "id": "5d0f4f3e-7c1a-4f63-9a43-2b7d9e1c8a51",
+  "name": "Minotaur model live accuracy more than 10 points below its gate score",
+  "rule_type_id": ".es-query",
+  "consumer": "stackAlerts",
+  "tags": [
+    "minotaur",
+    "srs-8.3",
+    "fr-m-16"
+  ],
+  "schedule": {
+    "interval": "5m"
+  },
+  "params": {
+    "searchType": "esqlQuery",
+    "esqlQuery": {
+      "esql": "FROM minotaur-ai-*,minotaur-pipeline-* | WHERE (event == \"prediction_outcome\" AND from_fallback == false) OR event == \"model_trained\" | EVAL hit = CASE(event == \"prediction_outcome\", TO_DOUBLE(correct)), gate = CASE(event == \"model_trained\", TO_DOUBLE(metrics.accuracy_mean)) | STATS live = AVG(hit), outcomes = COUNT(hit), gate_score = MAX(gate) BY model_version = model_version.keyword | WHERE gate_score IS NOT NULL AND outcomes >= 300 AND live < gate_score - 0.10 | EVAL live_pct = ROUND(100 * live, 1), gate_pct = ROUND(100 * gate_score, 1), drop_points = ROUND(100 * (gate_score - live), 1) | KEEP model_version, live_pct, gate_pct, drop_points, outcomes | SORT drop_points DESC"
+    },
+    "timeField": "@timestamp",
+    "timeWindowSize": 30,
+    "timeWindowUnit": "d",
+    "threshold": [
+      0
+    ],
+    "thresholdComparator": ">",
+    "size": 10,
+    "excludeHitsFromPreviousRun": false
+  },
+  "actions": [
+    {
+      "group": "query matched",
+      "id": "ad84b3da-13b5-4e59-84ed-6ac79775d31a",
+      "frequency": {
+        "summary": false,
+        "notify_when": "onActionGroupChange",
+        "throttle": null
+      },
+      "params": {
+        "documents": [
+          {
+            "rule_id": "{{rule.id}}",
+            "rule_name": "{{rule.name}}",
+            "alert_id": "{{alert.id}}",
+            "action_group": "{{alert.actionGroup}}",
+            "reason": "{{context.message}}",
+            "value": "{{#context.hits}}{{_source.model_version}}={{_source.live_pct}}% {{/context.hits}}",
+            "threshold": "live accuracy more than 10 points below the model's accuracy_mean gate score, >= 300 outcomes",
+            "message": "Minotaur model accuracy drop (FR-M-16): {{#context.hits}}{{_source.model_version}}: live {{_source.live_pct}}% vs gate {{_source.gate_pct}}% (-{{_source.drop_points}} points, {{_source.outcomes}} outcomes); {{/context.hits}}"
+          }
+        ]
+      }
+    },
+    {
+      "group": "query matched",
+      "id": "667c0d71-39cf-46bc-8017-72fa15ea1889",
+      "frequency": {
+        "summary": false,
+        "notify_when": "onActionGroupChange",
+        "throttle": null
+      },
+      "params": {
+        "level": "warn",
+        "message": "{{rule.name}}: {{#context.hits}}{{_source.model_version}}: live {{_source.live_pct}}% vs gate {{_source.gate_pct}}% (-{{_source.drop_points}} points, {{_source.outcomes}} outcomes); {{/context.hits}}"
+      }
+    },
+    {
+      "group": "recovered",
+      "id": "ad84b3da-13b5-4e59-84ed-6ac79775d31a",
+      "frequency": {
+        "summary": false,
+        "notify_when": "onActionGroupChange",
+        "throttle": null
+      },
+      "params": {
+        "documents": [
+          {
+            "rule_id": "{{rule.id}}",
+            "rule_name": "{{rule.name}}",
+            "alert_id": "{{alert.id}}",
+            "action_group": "recovered",
+            "reason": "{{context.message}}",
+            "threshold": "live accuracy more than 10 points below the model's accuracy_mean gate score, >= 300 outcomes",
+            "message": "Every Minotaur model's live accuracy is again within 10 points of its gate score"
+          }
+        ]
+      }
+    }
+  ]
+}

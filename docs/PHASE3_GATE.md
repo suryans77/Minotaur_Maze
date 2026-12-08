@@ -5,9 +5,9 @@ Status of the Phase 3 ("Data and dashboards") exit gate in
 (WSL2 Ubuntu, Minikube on Docker Desktop, ELK 8.19.26 on Docker Compose, basic
 licence). Working tree on top of commit `87eb0b4`, not yet committed.
 
-**The four Build Plan gate items pass.** Phase 3 is **not marked complete**:
-the Jenkins changes have not run in Jenkins yet (that needs the commit to be
-pushed), and the accuracy alert waits for Phase 4. See [Open items](#open-items).
+**The four Build Plan gate items pass, and the Jenkins changes have run in
+Jenkins** (app build #8, dataset job build #1). The one item left is the
+accuracy alert, which needs Phase 4's gate score. See [Open items](#open-items).
 
 ## Exit gate
 
@@ -33,7 +33,7 @@ pushed), and the accuracy alert waits for Phase 4. See [Open items](#open-items)
 | Ansible `elk` role, idempotent | **PASS** | `ansible/elk.yml` and in `site.yml`; re-runs `changed=0`; saved-object import 6/6 after the fix below |
 | Alerts (SRS 8.3) on basic-licence features | **PASS** for two rules, **PENDING** for one | Latency and error-rate rules run every minute, outcome `succeeded`. Accuracy rule: Phase 4. See [Alerts](#alerts) |
 | Reversible theme change, prepared for a demo push | **PASS** (not switched on) | See [Theme change](#theme-change) |
-| Jenkins: existing stages kept; ELK check stage; `pipeline_run`; separate dataset job | **PENDING (Jenkins run)** | Written and unit-checked, not yet run by Jenkins. See [Jenkins](#jenkins) |
+| Jenkins: existing stages kept; ELK check stage; `pipeline_run`; separate dataset job | **PASS** | App build #8 (push of `70979c7`): SUCCESS, Check ELK config 20/20, first `pipeline_run` recorded. `minotaur-datagen` #1: SUCCESS. See [Jenkins](#jenkins) |
 | Tests, lint, Docker test stages, kustomize | **PASS** | See [Verification](#verification) |
 
 ## Dataset
@@ -168,10 +168,19 @@ on and with it off. Before/after: [default](phase3/theme-default.png),
   triggers. It checks its parameters, scales `game-datagen` to 1, builds the
   datagen image, plays and verifies the run, and archives the manifest. It
   always scales back to 0.
-- **Not run in Jenkins.** Nothing was committed or pushed, so neither file has
-  run there. Their brace balance was checked and `elk/test` checks their key
-  properties, but the Jenkins declarative linter was not run (it needs Jenkins
-  credentials).
+- **App build #8**, started by the GitHub push of `70979c7`: SUCCESS in
+  126.5 s. Check ELK config ran 20 tests, OK. The deploy moved all three
+  services to `:8` and re-pinned `game-datagen` to `suryans77/game:8`, still
+  at `replicas: 0`. The `post` step wrote the first `pipeline_run` (build 8,
+  SUCCESS), which now shows on the Delivery dashboard.
+- **Job `minotaur-datagen`** (Pipeline from SCM, same repository and branch as
+  `minotaur-maze`, Script Path `Jenkinsfile.datagen`, no triggers). Credential
+  `elastic-password` (Secret text, global). **Build #1**, started by hand with
+  run id `p3-jenkins-smoke` and 2 games per purposeful style: SUCCESS in 46 s.
+  `game-datagen` scaled up on `game:8`; 4 games played (all escaped, 0 late
+  inputs, 3.9–4.0× speed-up); verify found 4/4 valid (388 events); the post
+  step scaled `game-datagen` back to 0 and archived the manifest. The password
+  does not appear in the log.
 
 ## Verification
 
@@ -189,14 +198,11 @@ on and with it off. Before/after: [default](phase3/theme-default.png),
 
 ## Open items
 
-1. **Commit and push** (deliberately not done here). The first pipeline run
-   then exercises the Check ELK config stage and writes the first
-   `pipeline_run`. Its deploy also re-pins `game-datagen` from the local
-   `suryans77/game:p3dev` image to the build tag.
-2. **Create the `minotaur-datagen` Jenkins job** (Script Path
-   `Jenkinsfile.datagen`) and a Secret text credential `elastic-password`.
-   A small run (`GAMES_PER_STYLE=2`) proves it.
-3. **Theme demo push:** the one-line change above, when the demo needs it.
-4. **Phase 4:** the accuracy alert rule, the Minotaur model dashboard, and the
+1. **Theme demo push:** the one-line change above, when the demo needs it.
+2. **Phase 4:** the accuracy alert rule, the Minotaur model dashboard, and the
    model gate panels on Delivery.
-5. **Review the SRS amendments** under "Changed in Phase 3".
+3. **Review the SRS amendments** under "Changed in Phase 3".
+
+Done since the first version of this review: the commit and push
+(`70979c7`, app build #8), and the `minotaur-datagen` job and its credential
+(build #1).

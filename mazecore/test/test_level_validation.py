@@ -243,9 +243,38 @@ def test_dropping_a_chosen_start_cell_fails(level):
 def test_swapping_a_chosen_start_for_another_eligible_cell_fails(level):
     """Any eligible cell would be a fair start, but the set is the one the
     selection rule picks, so the game and every report agree on it."""
-    spare = next(c for c in level.eligible_start_cells if c not in level.start_cells)
+    furthest = level.maze.furthest_exit
+    last = level.start_cells[-1]
+    spare = next(
+        c for c in level.eligible_start_cells if c not in level.start_cells and furthest(c) == furthest(last)
+    )
     swapped = dataclasses.replace(level, start_cells=level.start_cells[:-1] + (spare,))
     assert level_codes(swapped) == {"start-set-mismatch"}
+
+
+def test_start_cells_not_shared_out_evenly_between_the_exits_fail(level):
+    """Phase 4c: swapping a start for an eligible cell with another furthest
+    exit leaves one exit with two more starts than another."""
+    furthest = level.maze.furthest_exit
+    last = level.start_cells[-1]
+    spare = next(
+        c for c in level.eligible_start_cells if c not in level.start_cells and furthest(c) != furthest(last)
+    )
+    swapped = dataclasses.replace(level, start_cells=level.start_cells[:-1] + (spare,))
+    assert level_codes(swapped) == {"start-set-mismatch", "start-balance"}
+
+
+def test_start_cell_with_no_single_furthest_exit_fails(level):
+    """Phase 4c: a start equally far from two exits would leave the furthest-exit
+    rule to break the tie."""
+    maze = level.maze
+    tied = next(
+        c
+        for c in maze.walkable - set(maze.exit_cells) - level.all_safe_cells
+        if all(maze.exit_distances[e.id][c] >= level.settings.min_start_distance for e in maze.exits)
+        and maze.furthest_exit(c) is None
+    )
+    assert "start-furthest-tie" in level_codes(_with_start(level, tied))
 
 
 # --- route complexity: no straightforward way out ---------------------------------------

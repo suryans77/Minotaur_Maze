@@ -91,8 +91,15 @@ class Logstash(unittest.TestCase):
         allow = re.search(r"\[@metadata\]\[via_http\] and \[event\] not in \[([^\]]*)\]", self.conf)
         self.assertIsNotNone(allow)
         self.assertEqual(
-            set(re.findall(r'"(\w+)"', allow.group(1))), {"app_deployed", "model_deployed", "pipeline_run"}
+            set(re.findall(r'"(\w+)"', allow.group(1))),
+            {"app_deployed", "model_deployed", "model_trained", "pipeline_run"},
         )
+
+    def test_model_events_go_to_the_pipeline_family(self):
+        family = r'\{\s*mutate \{ replace => \{ "\[@metadata\]\[family\]" => "pipeline"'
+        route = re.search(r"\[event\] in \[([^\]]*)\]\s*" + family, self.conf)
+        self.assertIn('"model_trained"', route.group(1))
+        self.assertIn('"model_deployed"', route.group(1))
 
     def test_pipeline_run_goes_to_the_pipeline_family(self):
         family = r'\{\s*mutate \{ replace => \{ "\[@metadata\]\[family\]" => "pipeline"'
@@ -135,12 +142,37 @@ class SavedObjects(unittest.TestCase):
                 with self.subTest(object=obj["id"], ref=ref["id"]):
                     self.assertIn((ref["type"], ref["id"]), keys)
 
-    def test_three_dashboards_with_filters(self):
+    def test_four_dashboards_with_filters(self):
         dashboards = {o["id"]: o for o in self.objects if o["type"] == "dashboard"}
-        self.assertEqual(set(dashboards), {"minotaur-gameplay", "minotaur-platform", "minotaur-delivery"})
+        self.assertEqual(
+            set(dashboards), {"minotaur-gameplay", "minotaur-platform", "minotaur-delivery", "minotaur-model"}
+        )
         controls = json.loads(dashboards["minotaur-gameplay"]["attributes"]["controlGroupInput"]["panelsJSON"])
         fields = {c["explicitInput"]["fieldName"] for c in controls.values()}
         self.assertEqual(fields, {"source.keyword", "bot_style.keyword", "build.keyword"})
+
+    def test_model_dashboard_shows_live_accuracy_per_model_version(self):
+        # FR-M-16: accuracy per model version, fallback decisions excluded.
+        vis = {o["id"]: json.loads(o["attributes"]["visState"]) for o in self.objects
+               if o["type"] == "visualization" and o["id"].startswith("minotaur-model-accuracy")}  # fmt: skip
+        self.assertEqual(
+            set(vis),
+            {"minotaur-model-accuracy-over-time", "minotaur-model-accuracy-by-version",
+             "minotaur-model-accuracy-at-50", "minotaur-model-accuracy-by-source"},
+        )  # fmt: skip
+        for oid in ("minotaur-model-accuracy-over-time", "minotaur-model-accuracy-by-version"):
+            series = vis[oid]["params"]["series"][0]
+            self.assertEqual(series["terms_field"], "model_version.keyword")
+            self.assertIn("from_fallback : false", series["filter"]["query"])
+            self.assertEqual(series["metrics"][0]["type"], "filter_ratio")
+            self.assertEqual(series["metrics"][0]["numerator"]["query"], "correct : true")
+
+    def test_deploy_markers_include_model_deploys(self):
+        for obj in self.objects:
+            if obj["type"] != "visualization":
+                continue
+            for note in json.loads(obj["attributes"]["visState"])["params"].get("annotations", []):
+                self.assertEqual(note["query_string"]["query"], "event : (app_deployed or model_deployed)")
 
     def test_data_views_cover_only_minotaur_indices(self):
         for view in (o for o in self.objects if o["type"] == "index-pattern"):
@@ -183,6 +215,26 @@ class Alerts(unittest.TestCase):
         for params in (latency, errors):
             self.assertEqual((params["timeWindowSize"], params["timeWindowUnit"]), (5, "m"))
 
+    def test_accuracy_alert_fr_m_16(self):
+        # More than 10 points below the model's gate score, from enough outcomes,
+        # fallback decisions excluded, one document per state change.
+        rule = self.rules["rule-minotaur-model-accuracy.json"]
+        esql = rule["params"]["esqlQuery"]["esql"]
+        self.assertIn("from_fallback == false", esql)
+        self.assertIn("metrics.accuracy_mean", esql)
+        self.assertRegex(esql, r"live < gate_score - 0\.10\b")
+        self.assertRegex(esql, r"outcomes >= 300\b")
+        self.assertIn("BY model_version = model_version.keyword", esql)
+        for action in rule["actions"]:
+            self.assertEqual(action["frequency"]["notify_when"], "onActionGroupChange")
+        index = next(c["id"] for c in self.connectors if c["connector_type_id"] == ".index")
+        self.assertIn(index, {a["id"] for a in rule["actions"] if a["group"] == "query matched"})
+
+    def test_gate_scores_are_mapped_as_numbers(self):
+        props = load(ES / "component-minotaur-events-mappings.json")["template"]["mappings"]["properties"]
+        for name in ("accuracy_mean", "accuracy_at_gate", "catch_rate", "latency_p95_ms"):
+            self.assertEqual(props["metrics"]["properties"][name]["type"], "float")
+
 
 class Jenkins(unittest.TestCase):
     def test_app_pipeline_records_every_run(self):
@@ -191,10 +243,25 @@ class Jenkins(unittest.TestCase):
         self.assertIn("always", post)
         self.assertIn('"event":"pipeline_run"', post)
 
+    def test_model_pipeline_triggers_and_records(self):
+        text = (REPO / "Jenkinsfile.model").read_text()
+        self.assertIn("githubPush()", text)
+        self.assertIn("cron('0 2 * * *')", text)  # FR-M-14: 02:00
+        self.assertIn("-- model/ features/", text)  # a push runs it only if it changed the model
+        self.assertNotIn(":latest", text)
+        post = text[text.rindex("post {") :]
+        self.assertIn('"event":"pipeline_run"', post)
+        self.assertIn("event model_trained", post)
+
+    def test_app_pipeline_fun_check_only_on_config_change(self):
+        text = (REPO / "Jenkinsfile").read_text()
+        self.assertIn("-- config/game.yaml", text)
+        self.assertRegex(text, r"stage\('Fun check'\) \{\s*when \{ environment name: 'CONFIG_CHANGED', value: 'true' \}")
+
     def test_dataset_job_never_runs_on_push(self):
         text = (REPO / "Jenkinsfile.datagen").read_text()
         self.assertNotIn("githubPush", text)
-        self.assertNotRegex(text, r"triggers\s*\{")
+        self.assertNotRegex(text, r"btriggers\s*\{")
         self.assertIn("--replicas=0", text)  # the datagen game server is scaled back down
 
 

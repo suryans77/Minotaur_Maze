@@ -153,7 +153,8 @@ pipeline {
                 kubectl -n "$NAMESPACE" scale deployment/game-datagen --replicas=0 || true
                 docker image rm "$DATAGEN_IMAGE" >/dev/null 2>&1 || true
             '''
-            archiveArtifacts artifacts: 'datasets/runs/*.json', allowEmptyArchive: true, fingerprint: true
+            // This run's manifest only; the checkout also holds the committed ones.
+            archiveArtifacts artifacts: "datasets/runs/${params.RUN_ID}.json", allowEmptyArchive: true, fingerprint: true
         }
     }
 }

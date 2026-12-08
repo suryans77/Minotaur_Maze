@@ -1,0 +1,43 @@
+[project]
+name = "minotaur-model"
+version = "0.1.0"
+description = "Minotaur Maze exit predictor: trainer, offline evaluation, gates, ablation and settings sweep"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "minotaur-features",  # shared feature extraction and model loading (FR-M-23), path dependency below
+    "mazecore",  # level, rules, policies, event envelope
+    "lightgbm>=4.5",
+    "numpy>=1.26",
+    "pydantic>=2.9",  # the Appendix D schema, used by the simulation harness
+    "pyyaml>=6.0",  # model/config.yaml
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
+
+# An application, like game/ and minotaur/. Run from model/ with
+# `uv run python -m trainer <command>` (python -m trainer --help).
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+mazecore = { path = "../mazecore", editable = true }
+minotaur-features = { path = "../features", editable = true }
+
+[tool.pytest.ini_options]
+testpaths = ["test"]
+pythonpath = ["."]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["trainer", "app", "simbots"]

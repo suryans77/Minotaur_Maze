@@ -94,3 +94,16 @@ def test_audible_cells_radius_zero_is_the_origin(toy_level):
 
 def test_hearing_reaches_into_safe_zones(toy_level):
     assert hears(toy_level.maze, (3, 1), (1, 1), radius=2)
+
+
+def test_through_walls_hearing_uses_straight_line_distance(toy_level):
+    """noise.through_walls: (3, 3) and (3, 1) are 2 cells apart in a straight
+    line through the wall at (3, 2), but 4 cells apart along the corridors."""
+    maze = toy_level.maze
+    assert not hears(maze, (3, 3), (3, 1), radius=3)
+    assert hears(maze, (3, 3), (3, 1), radius=2, through_walls=True)
+    assert not hears(maze, (3, 3), (3, 1), radius=1, through_walls=True)
+    # Diagonal: (1, 1) to (4, 5) is 5 cells straight-line, 7 along the corridors.
+    assert hears(maze, (1, 1), (4, 5), radius=5, through_walls=True)
+    assert not hears(maze, (1, 1), (4, 5), radius=4.9, through_walls=True)
+    assert not hears(maze, (1, 1), (4, 5), radius=5)

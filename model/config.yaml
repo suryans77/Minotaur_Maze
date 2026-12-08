@@ -1,0 +1,119 @@
+# Exit predictor training and gate settings (SRS FR-M-08). In Git: a change
+# here is a push under model/, which runs the model pipeline (FR-M-14).
+#
+# Read by model/trainer/config.py, which rejects unknown keys, so a typo fails
+# loudly instead of silently using a default.
+
+data:
+  # FR-M-07: step events are read from Elasticsearch for this many days back
+  # from the run (default 7).
+  window_days: 7
+  # Game and AI indices (SRS 8.1).
+  indices: "minotaur-game-*,minotaur-ai-*"
+  # FR-M-06: purposeful bots train; aimless bots are kept out of training and
+  # used only as an adversarial evaluation set.
+  purposeful_styles: [exit_rusher, backtracker]
+  aimless_styles: [right_turner, random_walker]
+  # Only games a dataset run verified (datasets/runs/<run>.json) are used, so
+  # training data is reproducible and never includes games played under other
+  # settings. Empty list: every manifest in datasets/runs/.
+  require_manifest: true
+  runs: [p3-pilot, p3-purposeful, p3-aimless]
+  # Games that never enter a training or evaluation set (Phase 3).
+  exclusions: datasets/exclusions.json
+  # Refuse to train on fewer purposeful games than this (after validation).
+  min_games: 100
+  # Train/test split by game (FR-M-07), never by row: a game is in the test
+  # set when sha256(split_salt + game_id) falls in the first test_fraction of
+  # the hash range. The same game is always on the same side, across runs and
+  # model versions, so the production model is never scored on a game it was
+  # trained on (if it was trained with the same salt).
+  test_fraction: 0.25
+  split_salt: "minotaur-exit-v1"
+
+features:
+  # Must equal features.schema.SCHEMA_VERSION; the trainer refuses otherwise.
+  schema_version: 1
+
+training:
+  # Each game counts equally whatever its length: rows are weighted by
+  # 1 / (ticks in the game), scaled to a mean weight of 1.
+  weight_games_equally: true
+  # LightGBM 3-class classifier (SRS 4.1).
+  num_boost_round: 300
+  hyperparameters:
+    objective: multiclass
+    num_class: 3
+    learning_rate: 0.05
+    num_leaves: 15
+    min_data_in_leaf: 40
+    feature_fraction: 0.9
+    bagging_fraction: 0.8
+    bagging_freq: 1
+    lambda_l2: 1.0
+    seed: 20261206
+    deterministic: true
+    force_row_wise: true
+    num_threads: 2
+    verbose: -1
+
+gates:
+  quality:
+    # FR-M-10, FR-M-18: scored offline at this % of game time.
+    checkpoint: 50
+  fun:
+    # FR-M-11: more than 50 simulated games against the purposeful bots.
+    games_per_style: 30
+    styles: [exit_rusher, backtracker]
+    seed: 400000
+    min_catch_rate: 0.40
+    max_catch_rate: 0.60
+  latency:
+    # FR-M-12, FR-M-04: p95 decision time under 20 ms.
+    p95_ms: 20.0
+    # HTTP load test of one candidate pod (Jenkinsfile.model runs it under the
+    # pod's Kubernetes CPU and memory limits). Each game sends one decision
+    # per tick at loop.tick_rate, as the game server does. NFR-01 asks for
+    # p95 under 20 ms at 40 concurrent games across the HPA's pods (at least
+    # 6 in the load test, SRS 9); 8 games is one pod's share of 40 games on 5.
+    requests: 3000
+    games: 8
+
+ablation:
+  # FR-M-19: ML vs rule-based Minotaur, same settings, same seeds.
+  games_per_style: 100
+  styles: [exit_rusher, backtracker]
+  seed: 500000
+
+sweep:
+  # FR-M-20: 200 bot games per combination of Minotaur speed and sight range;
+  # the combination minimising abs(catch_rate - 50) is selected. Sight range
+  # null is already the whole corridor (the most the Minotaur can see), so
+  # only speed can raise the catch rate. Phase 4b: the player is always faster
+  # than the Minotaur (config/game.yaml), so each combination also sets
+  # player_speed, 0.01 above the Minotaur's. Measured results:
+  # docs/PHASE4_GATE.md.
+  games_per_combination: 200
+  styles: [exit_rusher, backtracker]
+  seed: 600000
+  combinations:
+    - {speed: 0.7, player_speed: 0.71, sight_range: null}
+    - {speed: 0.8, player_speed: 0.81, sight_range: null}
+    - {speed: 0.9, player_speed: 0.91, sight_range: null}
+
+simulate:
+  # Phase 4b: training data played in-process under config/game.yaml
+  # (trainer simulate), because the Phase 3 dataset was recorded under the
+  # Phase 2 rules. The bots play the rule-based Minotaur, as in Phase 3.
+  # The seeds must not overlap any seed range above (checked on load).
+  games_per_style: 600
+  aimless_games_per_style: 100
+  seed: 900000
+
+fun_check:
+  # FR-D-23: the app pipeline's 30-game check when config/game.yaml changes.
+  games_per_style: 15
+  styles: [exit_rusher, backtracker]
+  seed: 700000
+  min_catch_rate: 0.40
+  max_catch_rate: 0.60

@@ -15,17 +15,27 @@ game:
   # grace period (FR-D-18, k8s/game.yaml), so a draining pod finishes every
   # game in progress; game/test/test_drain_budget.py checks this.
   max_duration_seconds: 45
+  # Which exit is active (FR-G-03, Phase 4b): "furthest" is the exit furthest
+  # from the player's start cell by walkable path; "random" is any of the
+  # three, uniformly. Chosen by the Phase 4b sweep (docs/PHASE4_GATE.md).
+  active_exit: furthest
 player:
   # Moves per tick, at most 1.0 with at most two decimals (FR-G-06). The game
   # engine schedules which ticks are the player's move ticks, exactly as for
-  # the Minotaur: 0.6 moves on 3 of every 5 ticks (6 cells/s walking).
-  speed: 0.6
+  # the Minotaur: 0.81 moves on 81 of every 100 ticks (8.1 cells/s walking).
+  # Must be greater than minotaur.speed: the player is always faster, even
+  # walking (the loader refuses otherwise). Phase 4b: the smallest margin.
+  speed: 0.81
   # Cells per move while running (Shift held, FR-G-06). Walking is always 1.
   run_speed: 2
 noise:
-  # Running is heard by the Minotaur within this many cells, measured as the
-  # shortest walkable path from the player (FR-G-07). Walking is silent.
+  # Running is heard by the Minotaur within this many cells (FR-G-07).
+  # Walking is silent.
   hearing_radius: 15
+  # false: the radius is the shortest walkable path, so sound follows the
+  # corridors; true: straight-line distance, so sound passes through walls.
+  # Phase 4b measured true as no better for the catch rate, so it stays false.
+  through_walls: false
 minotaur:
   # How far the Minotaur sees along an unobstructed straight corridor
   # (FR-G-08), in cells. null means the whole corridor.
@@ -33,16 +43,20 @@ minotaur:
   # Longest the Minotaur may stand still, in seconds (FR-G-09, anti-camping).
   max_idle_seconds: 3
   # Moves per tick, at most 1.0 with at most two decimals (FR-G-09, SRS §4.2).
-  # The game engine schedules which ticks are move ticks: 0.6 moves on 3 of
-  # every 5 ticks, the same as the player. Kept below 1.0 so the CR-11 demo
-  # can raise it.
-  speed: 0.6
+  # The game engine schedules which ticks are move ticks: 0.8 moves on 4 of
+  # every 5 ticks. Always below player.speed. Phase 4b: 0.8 against 0.81 gave
+  # the highest ML catch rate of the speed levels measured.
+  speed: 0.8
   # How long a sighting or a heard run counts as recent (FR-M-03), in seconds.
   # After that the Minotaur stops hunting and goes back to patrolling.
   memory_seconds: 5
   # Fewest moves, by shortest walkable path, between the player's start cell
   # and the Minotaur's (FR-G-20).
   min_start_distance: 15
+  # The Minotaur starts within this many cells, straight-line, of the middle
+  # of the maze (and still min_start_distance from the player); null means
+  # anywhere. Phase 4b: 6 gave the highest catch rate of the radii measured.
+  start_radius: 6
 
 # Read by mazecore/mazecore/maze.py. Safe zones and start cells are derived from these
 # values and levels/maze.json every time the level is loaded.
@@ -61,5 +75,7 @@ level:
   # more ways on), each a decision the player has to get right.
   min_route_decisions: 5
   # How many start cells the game picks from at random each game (FR-G-17).
-  # Chosen from every cell that meets the rules above, spread across the maze.
-  start_cell_count: 10
+  # Chosen from every cell that meets the rules above, spread across the maze
+  # and shared out evenly between the exits by their furthest exit (Phase 4c:
+  # 12 = 4 per exit).
+  start_cell_count: 12

@@ -13,20 +13,28 @@ derived from the two every time the level is loaded, so they can never fall
 out of step with the maze or with the settings. The maze loader rejects a
 maze file that tries to carry settings, safe zones or start cells.
 
-Current level, with the committed settings (safe-zone radius 2; every route
-from a start at least 20 moves, 10 turns and 5 junctions; 10 start cells):
+Current level (Phase 4c), with the committed settings (safe-zone radius 2;
+every route from a start at least 20 moves, 10 turns and 5 junctions; 12
+start cells):
 
 | | |
 |---|---|
 | Grid | 25 × 25 cells, a 12 × 12 room lattice |
-| Exits | 3, at `[11, 1]` (north), `[1, 19]` (west), `[23, 19]` (east) |
+| Exits | 3, in a pinwheel: `[1, 3]` (exit 0, west), `[21, 1]` (exit 1, north), `[17, 23]` (exit 2, south) |
 | Braid ratio | 15.70 % (19 of 121 walls removed) |
 | Safe zones | 7, 5 and 5 cells |
 | Junctions | 35 of 306 walkable cells |
-| Eligible start cells | 15 |
-| Start cells | 10, labelled A–J in the viewer |
-| Easiest way out of any start | at least 27 moves, 10 turns and 5 junctions |
-| Generator seed | 1048 |
+| Eligible start cells | 39 |
+| Start cells | 12, labelled A–L in the viewer. Furthest exit: exit 0 for 4 of them, exit 1 for 4, exit 2 for 4 |
+| Easiest way out of any start | at least 31 moves, 10 turns and 5 junctions |
+| Generator seed | 2238 |
+
+Until Phase 4c the exits were at `[11, 1]`, `[1, 19]` and `[23, 19]` (seed
+1048, 10 start cells). All ten starts sat around the middle, so under
+`game.active_exit: furthest` nine of them sent the player to the same exit.
+The Phase 4c layout search (`docs/phase4c/exploration/`) chose this maze and
+these exits, and the start cells are now shared out evenly between the exits
+(see [Start cells](#start-cells-fr-g-17-derived)).
 
 Validate it from `mazecore/`:
 
@@ -148,8 +156,8 @@ computed by breadth-first search from each exit over the full walkable
 graph. That is how far the player actually has to travel, which is why it
 was chosen over straight-line distance. Because walls force detours, some
 start cells are closer than `min_start_distance` as the crow flies, and a
-test asserts that this happens. Start I, `[30, 23]`, is 7 cells from exit 2
-in a straight line but 45 moves away on foot. The other exits are not blocked when measuring distance.
+test asserts that this happens. Start F, `[21, 13]`, is 12 cells from exit 1
+in a straight line but 68 moves away on foot. The other exits are not blocked when measuring distance.
 Blocking them could only make distances longer, so this is the stricter of
 the two choices for a minimum distance.
 
@@ -249,10 +257,9 @@ to come back. How they are tested:
   breadth-first search over straight runs.
 - The junctions are recomputed by a heap-based search from the start side.
 
-With the committed thresholds, turns do the real filtering. Of the 348
-cells that meet the other rules, 37 need 10 or more turns, and every one of
-those also passes 5 or more junctions. The junction rule is still checked,
-so a regenerated maze cannot slip through on turns alone.
+With the committed thresholds both rules filter. Of the 131 cells that meet
+the distance and two-route rules, 55 need 10 or more turns, and 41 of those
+also pass 5 or more junctions.
 
 ### Start cells: FR-G-17, derived
 
@@ -263,24 +270,34 @@ A cell is **eligible** when all of these hold:
 3. it has at least two distinct routes to every exit under the endpoint
    rule;
 4. every route to every exit makes at least `min_route_turns` turns and
-   passes at least `min_route_decisions` junctions.
+   passes at least `min_route_decisions` junctions;
+5. (Phase 4c) one exit is strictly further from it, by walking distance,
+   than the other two: its **furthest exit**. Under `game.active_exit:
+   furthest` that is the exit a player starting there is sent to, so it is
+   never decided by a tie.
 
-With the committed settings, 37 cells are eligible. The game uses
-`start_cell_count` (10) of them, chosen to be spread across the maze by
-**farthest-point selection** on walking distance:
+With the committed settings, 41 cells pass rules 1–4 and 2 of them are tied
+between two exits, so 39 are eligible. Their furthest exits are exit 0 for 6,
+exit 1 for 27 and exit 2 for 6. The game uses `start_cell_count` (12) of
+them, chosen by **farthest-point selection on walking distance, balanced
+across the exits**:
 
 - It starts with the cell whose easiest way out is hardest (most turns,
   then most junctions, then farthest).
-- Then it repeatedly adds the eligible cell farthest from every cell chosen
-  so far.
+- Then it repeatedly adds, among the eligible cells whose furthest exit has
+  the fewest chosen cells so far, the one farthest from every cell chosen so
+  far. An exit with no eligible cell left drops out.
 - Ties go to the more complex cell, then to row-major order.
 
-So the set is deterministic, and every eligible cell left out is no farther
-from a chosen start than the chosen starts are from each other (a test
-checks this). The start cells are listed by row, then column; the viewer
-labels them A–J in that order. The game will pick one at random each game
-(FR-G-17, later phase). If fewer than `start_cell_count` cells are eligible,
-the level is rejected (`start-count`).
+So the set is deterministic, it is spread across the maze, and each exit is
+the furthest exit of the same number of start cells, give or take one (here
+4, 4 and 4). Validation fails with `start-balance` if the counts differ by
+more than one, and with `start-furthest-tie` if a start cell has no single
+furthest exit. A test re-implements the selection and checks it gives the
+same set. The start cells are listed by row, then column; the viewer labels
+them A–L in that order. The game picks one at random each game (FR-G-17).
+If fewer than `start_cell_count` cells are eligible, the level is rejected
+(`start-count`).
 
 ## Regenerating
 
@@ -292,7 +309,7 @@ file and the generator ever disagree.
 ```sh
 cd mazecore
 uv run python -m tools.generate_maze --check   # verify the committed file against its seed
-uv run python -m tools.generate_maze           # search seeds from 816 and rewrite the file
+uv run python -m tools.generate_maze           # search seeds from 2238 and rewrite the file
 ```
 
 The generator carves a perfect maze with a seeded recursive backtracker,
@@ -300,10 +317,17 @@ then braids it in three passes. First it removes every dead end. Next, while
 any articulation point remains, it opens a wall between two rooms that share
 no biconnected component. Last, it opens random walls until the ratio
 reaches 15 %, the middle of the band. It places the exits and keeps the
-first seed from 816 upward whose level, derived with the settings in
+first seed from `BASE_SEED` upward whose level, derived with the settings in
 `config/game.yaml`, passes the full validator, including the route-complexity
-rules. Seed 1048 is the first to pass on the 12 × 12 lattice. Earlier seeds
-do not pass the full validator.
+and start-balance rules.
+
+`BASE_SEED` (2238) and the exit cells were chosen by the Phase 4c layout
+search ([`docs/phase4c/exploration/`](../docs/phase4c/exploration/README.md)):
+2,000 seeds × 21 exit placements, of which 13 layouts pass every rule with
+at least four eligible start cells per furthest exit. Of those, this one
+spreads its start cells furthest apart (mean walking distance between
+starts 14.7), has the clearest furthest exits (on average 8 moves further
+than the next exit) and the longest routes (67 moves on average).
 
 `--check` uses only the recorded seed, not the settings, so changing a
 setting never makes it fail. If a settings change makes the current maze

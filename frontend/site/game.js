@@ -2,7 +2,7 @@
 //
 // Draws exactly what the server sends: the whole maze, the exits (the active
 // one highlighted), the safe zones, the player, and the Minotaur only while the
-// server says it is in line of sight. Positions are interpolated between ticks
+// server says it is in line of sight, or once the player has escaped. Positions are interpolated between ticks
 // for smooth movement; the outcome is always the server's.
 
 import { KeyState, RESULT_TEXT, inputMessage, secondsLeft, validNickname } from "./input.js";
@@ -169,6 +169,11 @@ function tick(state) {
 function finish(end) {
   game.result = end.result;
   game.tick = end.tick;
+  if (end.minotaur) {
+    // Revealed after an escape: drawn where it is, not slid from where it was last seen.
+    game.minotaur = end.minotaur;
+    game.lastMinotaur = end.minotaur;
+  }
   updateTimer();
   const detail =
     end.result === "escaped"
@@ -243,7 +248,8 @@ function draw(now) {
   const t = Math.min(1, (now - game.tickAt) / game.interval);
   drawToken(playerShown(now), COLORS.player, size);
   if (game.minotaur) {
-    // Only when the server says it is in sight (FR-G-13); slide only from a visible cell.
+    // Only when the server says it is in sight (FR-G-13) or the player has escaped;
+    // slide only from a visible cell.
     const from = game.lastMinotaur ?? game.minotaur;
     drawToken(lerp(from, game.minotaur, t), COLORS.minotaur, size);
   }

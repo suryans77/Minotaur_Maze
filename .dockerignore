@@ -5,6 +5,9 @@
 !mazecore/
 !game/
 !minotaur/
+# Phase 4: the shared feature package (FR-M-23) and the trainer (model image).
+!features/
+!model/
 !simbots/
 !frontend/
 !levels/
@@ -19,4 +22,6 @@
 **/.pytest_cache
 **/.ruff_cache
 **/Dockerfile
+# Trainer outputs: datasets and candidate models never enter a build context.
+model/artifacts
 frontend/maze-viewer

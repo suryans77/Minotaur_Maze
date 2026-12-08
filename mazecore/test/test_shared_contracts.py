@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 import random
 
 import pytest
@@ -14,7 +15,12 @@ from mazecore import graph as g
 from mazecore.confighash import config_hash, fingerprint
 from mazecore.decision_api import MAX_MEMORY_BYTES, DecisionRequest, DecisionResponse
 from mazecore.maze import DEFAULT_CONFIG_PATH, DEFAULT_MAZE_PATH
-from mazecore.spawn import choose_minotaur_start, eligible_minotaur_starts, validate_minotaur_starts
+from mazecore.spawn import (
+    choose_minotaur_start,
+    eligible_minotaur_starts,
+    maze_centre,
+    validate_minotaur_starts,
+)
 
 # --- A* -----------------------------------------------------------------------------
 
@@ -58,10 +64,14 @@ def test_any_setting_or_level_change_changes_the_hash():
     config = yaml.safe_load(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
     level = json.loads(DEFAULT_MAZE_PATH.read_text(encoding="utf-8"))
     base = fingerprint(config, level)
-    config["minotaur"]["speed"] = 1.0
+    speed = config["minotaur"]["speed"]
+    config["minotaur"]["speed"] = 0.5
     assert fingerprint(config, level) != base
-    config["minotaur"]["speed"] = 0.6
+    config["minotaur"]["speed"] = speed
     assert fingerprint(config, level) == base
+    config["game"]["active_exit"] = "random"
+    assert fingerprint(config, level) != base
+    config["game"]["active_exit"] = "furthest"
     level["exits"][0]["cell"] = [99, 99]
     assert fingerprint(config, level) != base
 
@@ -92,6 +102,35 @@ def test_minotaur_start_varies_and_stays_valid(level, rules):
     picks = {choose_minotaur_start(level, start, rules.min_start_distance, rng) for _ in range(100)}
     assert len(picks) > 10
     assert picks <= set(eligible_minotaur_starts(level, start, rules.min_start_distance))
+
+
+def test_every_start_cell_has_a_minotaur_start_around_the_middle(level, rules):
+    """Phase 4b: the committed minotaur.start_radius leaves a start for every player start."""
+    assert rules.start_radius is not None
+    assert validate_minotaur_starts(level, rules.min_start_distance, rules.start_radius) == []
+
+
+@pytest.mark.parametrize("radius", [3, 4, 6])
+def test_minotaur_starts_around_the_middle_keep_fr_g_20(level, rules, radius):
+    centre = maze_centre(level.maze)
+    assert centre == (12.0, 12.0)  # the 25 x 25 committed maze
+    region = level.minotaur_graph()
+    for start in level.start_cells:
+        anywhere = set(eligible_minotaur_starts(level, start, rules.min_start_distance))
+        near = eligible_minotaur_starts(level, start, rules.min_start_distance, region, radius)
+        assert near and set(near) <= anywhere
+        assert all(math.dist(cell, centre) <= radius for cell in near)
+        rng = random.Random(5)
+        picks = {
+            choose_minotaur_start(level, start, rules.min_start_distance, rng, region, radius)
+            for _ in range(40)
+        }
+        assert picks <= set(near)
+
+
+def test_a_radius_with_no_cell_far_enough_fails_level_validation(level, rules):
+    violations = validate_minotaur_starts(level, rules.min_start_distance, 1)
+    assert violations and all("middle of the maze" in v.message for v in violations)
 
 
 def test_an_impossible_distance_fails_level_validation(level):

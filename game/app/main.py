@@ -102,7 +102,7 @@ def create_app(
     info = BuildInfo.from_env() if info is None else info
     level = load_level() if level is None else level
     rules = load_rule_settings() if rules is None else rules
-    violations = validate_minotaur_starts(level, rules.min_start_distance)
+    violations = validate_minotaur_starts(level, rules.min_start_distance, rules.start_radius)
     if violations:  # FR-G-20 is part of level validation: refuse to serve an unplayable level
         raise ValueError("; ".join(v.message for v in violations))
     if decider is None:

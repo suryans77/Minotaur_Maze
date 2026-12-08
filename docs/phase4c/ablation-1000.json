@@ -1,0 +1,99 @@
+{
+ "settings": {
+  "tick_rate": 10,
+  "run_speed": 2,
+  "hearing_radius": 15,
+  "sight_range": null,
+  "max_idle_seconds": 3.0,
+  "speed": 0.8,
+  "memory_seconds": 5.0,
+  "min_start_distance": 15,
+  "max_duration_seconds": 45.0,
+  "player_speed": 0.81,
+  "active_exit": "furthest",
+  "through_walls": false,
+  "start_radius": 6.0
+ },
+ "games_per_style": 500,
+ "styles": [
+  "exit_rusher",
+  "backtracker"
+ ],
+ "seed": 500000,
+ "rule_based": {
+  "games": 1000,
+  "finished": 1000,
+  "escaped": 720,
+  "caught": 280,
+  "timeout": 0,
+  "incomplete": 0,
+  "catch_rate": 0.28,
+  "fallbacks": 0,
+  "errors": 0,
+  "model_version": [
+   "rule-based"
+  ],
+  "styles": {
+   "backtracker": {
+    "games": 500,
+    "finished": 500,
+    "escaped": 438,
+    "caught": 62,
+    "timeout": 0,
+    "incomplete": 0,
+    "catch_rate": 0.124,
+    "fallbacks": 0,
+    "errors": 0
+   },
+   "exit_rusher": {
+    "games": 500,
+    "finished": 500,
+    "escaped": 282,
+    "caught": 218,
+    "timeout": 0,
+    "incomplete": 0,
+    "catch_rate": 0.436,
+    "fallbacks": 0,
+    "errors": 0
+   }
+  }
+ },
+ "ml": {
+  "games": 1000,
+  "finished": 1000,
+  "escaped": 433,
+  "caught": 567,
+  "timeout": 0,
+  "incomplete": 0,
+  "catch_rate": 0.567,
+  "fallbacks": 0,
+  "errors": 0,
+  "model_version": [
+   "model-p4c-r2"
+  ],
+  "styles": {
+   "backtracker": {
+    "games": 500,
+    "finished": 500,
+    "escaped": 273,
+    "caught": 227,
+    "timeout": 0,
+    "incomplete": 0,
+    "catch_rate": 0.454,
+    "fallbacks": 0,
+    "errors": 0
+   },
+   "exit_rusher": {
+    "games": 500,
+    "finished": 500,
+    "escaped": 160,
+    "caught": 340,
+    "timeout": 0,
+    "incomplete": 0,
+    "catch_rate": 0.68,
+    "fallbacks": 0,
+    "errors": 0
+   }
+  }
+ }
+}

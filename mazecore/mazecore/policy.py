@@ -43,6 +43,12 @@ end it was observed. ``patrol``: index of the current patrol point. ``last``:
 the Minotaur's cell at the previous decision. ``came_from``: the cell it
 entered its current cell from, so a search does not double back. A memory
 that is missing, of another version or malformed starts afresh, as on tick 1.
+
+Phase 4: the memory may also carry one optional key, ``"ml"``, owned by the
+ML Minotaur (``mazecore.intercept``): its observation track. This policy
+never reads it and passes it through unchanged, so when the game server
+falls back to this policy (FR-M-22) the ML Minotaur's state survives the
+fallback decision. A memory without ``"ml"`` is exactly the Phase 2 format.
 """
 
 from __future__ import annotations
@@ -59,6 +65,8 @@ from mazecore.settings import RuleSettings
 
 MODEL_VERSION = "rule-based"
 MEMORY_VERSION = 1
+EXTENSION_KEY = "ml"  # owned by mazecore.intercept; passed through untouched
+_BASE_KEYS = frozenset({"v", "known", "known_tick", "patrol", "last", "came_from"})
 CHASE, HUNT, PATROL = "chase", "hunt", "patrol"
 
 
@@ -81,6 +89,9 @@ class Decision:
     predicted_exit: int | None
     memory: dict[str, Any]
     model_version: str = MODEL_VERSION
+    # Model output (Appendix D): None for the rule-based Minotaur.
+    exit_confidence: float | None = None
+    intercept_cell: Cell | None = None
 
 
 def _cell(value: Any) -> Cell | None:
@@ -104,6 +115,7 @@ class _Memory:
     patrol: int = 0
     last: Cell | None = None
     came_from: Cell | None = None
+    extension: dict[str, Any] | None = None  # the "ml" key, never read here
 
     @classmethod
     def parse(cls, raw: Mapping[str, Any] | None, patrol_points: int) -> _Memory:
@@ -111,8 +123,12 @@ class _Memory:
         if not isinstance(raw, Mapping) or raw.get("v") != MEMORY_VERSION:
             return cls()
         try:
-            if set(raw) != {"v", "known", "known_tick", "patrol", "last", "came_from"}:
+            keys = set(raw)
+            if keys != _BASE_KEYS and keys != _BASE_KEYS | {EXTENSION_KEY}:
                 raise ValueError("unexpected keys")
+            extension = raw.get(EXTENSION_KEY)
+            if extension is not None and not isinstance(extension, Mapping):
+                raise ValueError("extension")
             known_tick = raw["known_tick"]
             patrol = raw["patrol"]
             if known_tick is not None and (not isinstance(known_tick, int) or isinstance(known_tick, bool)):
@@ -125,6 +141,7 @@ class _Memory:
                 patrol=patrol,
                 last=_optional_cell(raw["last"]),
                 came_from=_optional_cell(raw["came_from"]),
+                extension=None if extension is None else dict(extension),
             )
         except (ValueError, KeyError):
             return cls()
@@ -136,7 +153,7 @@ class _Memory:
         def cell(c: Cell | None) -> list[int] | None:
             return None if c is None else [c[0], c[1]]
 
-        return {
+        dumped: dict[str, Any] = {
             "v": MEMORY_VERSION,
             "known": cell(self.known),
             "known_tick": self.known_tick,
@@ -144,6 +161,9 @@ class _Memory:
             "last": cell(self.last),
             "came_from": cell(self.came_from),
         }
+        if self.extension is not None:
+            dumped[EXTENSION_KEY] = self.extension
+        return dumped
 
 
 def direction_between(a: Cell, b: Cell) -> Direction:
@@ -242,6 +262,15 @@ class RuleBasedPolicy:
         return Decision(move=move, mode=mode, predicted_exit=predicted, memory=memory.dump())
 
     # --- movement rules --------------------------------------------------------------
+
+    def towards(self, here: Cell, target: Cell) -> Cell | None:
+        """The next cell on an A* route to ``target`` over the cells the Minotaur
+        may enter, or ``None`` if already there or it is unreachable."""
+        return self._towards(here, target)
+
+    def any_move(self, here: Cell, came_from: Cell | None) -> Cell | None:
+        """A legal move when standing still is no longer allowed (FR-G-09)."""
+        return self._any_move(here, _Memory(came_from=came_from))
 
     def _towards(self, here: Cell, target: Cell) -> Cell | None:
         """The next cell on an A* route to ``target``, or ``None`` if already there

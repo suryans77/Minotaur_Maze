@@ -1,0 +1,88 @@
+{
+ "settings": {
+  "speed": 0.6,
+  "sight_range": null
+ },
+ "games_per_style": 100,
+ "styles": [
+  "exit_rusher",
+  "backtracker"
+ ],
+ "seed": 500000,
+ "rule_based": {
+  "games": 200,
+  "finished": 200,
+  "escaped": 177,
+  "caught": 21,
+  "timeout": 2,
+  "incomplete": 0,
+  "catch_rate": 0.105,
+  "fallbacks": 0,
+  "errors": 0,
+  "model_version": [
+   "rule-based"
+  ],
+  "styles": {
+   "backtracker": {
+    "games": 100,
+    "finished": 100,
+    "escaped": 93,
+    "caught": 5,
+    "timeout": 2,
+    "incomplete": 0,
+    "catch_rate": 0.05,
+    "fallbacks": 0,
+    "errors": 0
+   },
+   "exit_rusher": {
+    "games": 100,
+    "finished": 100,
+    "escaped": 84,
+    "caught": 16,
+    "timeout": 0,
+    "incomplete": 0,
+    "catch_rate": 0.16,
+    "fallbacks": 0,
+    "errors": 0
+   }
+  }
+ },
+ "ml": {
+  "games": 200,
+  "finished": 200,
+  "escaped": 174,
+  "caught": 26,
+  "timeout": 0,
+  "incomplete": 0,
+  "catch_rate": 0.13,
+  "fallbacks": 0,
+  "errors": 0,
+  "model_version": [
+   "model-dev"
+  ],
+  "styles": {
+   "backtracker": {
+    "games": 100,
+    "finished": 100,
+    "escaped": 91,
+    "caught": 9,
+    "timeout": 0,
+    "incomplete": 0,
+    "catch_rate": 0.09,
+    "fallbacks": 0,
+    "errors": 0
+   },
+   "exit_rusher": {
+    "games": 100,
+    "finished": 100,
+    "escaped": 83,
+    "caught": 17,
+    "timeout": 0,
+    "incomplete": 0,
+    "catch_rate": 0.17,
+    "fallbacks": 0,
+    "errors": 0
+   }
+  }
+ }
+}

@@ -35,7 +35,10 @@ DATA_VIEWS = {
     ALL: ("minotaur-game-*,minotaur-ai-*,minotaur-pipeline-*", "Minotaur Maze: all events"),
     GAME: ("minotaur-game-*", "Minotaur Maze: game events (game_start, step, game_end)"),
     AI: ("minotaur-ai-*", "Minotaur Maze: Minotaur events (minotaur_decision, prediction_outcome, fallback)"),
-    PIPELINE: ("minotaur-pipeline-*", "Minotaur Maze: pipeline events (app_deployed, pipeline_run)"),
+    PIPELINE: (
+        "minotaur-pipeline-*",
+        "Minotaur Maze: pipeline events (app_deployed, pipeline_run, model_trained, model_deployed)",
+    ),
     ALERTS: ("minotaur-alerts", "Minotaur Maze: alert documents"),
 }
 
@@ -143,11 +146,23 @@ def searches() -> list[dict]:
         saved_search(
             "minotaur-model-trained",
             "Minotaur Maze: model training runs and gates",
-            "model_trained events with their gate results (SRS FR-M-09 to FR-M-12). Empty until the "
-            "Phase 4 model pipeline runs; nothing here is simulated.",
+            "model_trained events with their measured gate results (SRS FR-M-09 to FR-M-12), one per "
+            "model pipeline run, passed or blocked. Written only by Jenkinsfile.model; nothing is simulated.",
             PIPELINE,
             "event : model_trained",
-            ["build", "model_version", "rows", "gates", "metrics"],
+            [
+                "build",
+                "model_version",
+                "metrics.accuracy_at_gate",
+                "metrics.accuracy_mean",
+                "metrics.baseline_at_gate",
+                "metrics.catch_rate",
+                "metrics.latency_p95_ms",
+                "gates.quality.passed",
+                "gates.fun.passed",
+                "gates.latency.passed",
+                "rows",
+            ],
         ),
         saved_search(
             "minotaur-game-ends",
@@ -173,8 +188,9 @@ def searches() -> list[dict]:
 
 
 def deploy_annotation(n: int) -> dict:
-    """Every app_deployed event as a marker: the Delivery dashboard's
-    'deploy markers overlaid on every time chart' (SRS 8.2)."""
+    """Every app_deployed and model_deployed event as a marker: the Delivery
+    dashboard's 'deploy markers overlaid on every time chart', one per model
+    version too (SRS 8.2, Phase 4)."""
     return {
         "color": DEPLOY_COLOUR,
         "fields": "build,image",
@@ -183,7 +199,7 @@ def deploy_annotation(n: int) -> dict:
         "ignore_global_filters": 1,
         "ignore_panel_filters": 1,
         "index_pattern": {"id": PIPELINE},
-        "query_string": kql("event : app_deployed"),
+        "query_string": kql("event : (app_deployed or model_deployed)"),
         "template": "Deployed {{image}}",
         "time_field": "@timestamp",
     }
@@ -959,8 +975,9 @@ def delivery() -> list[dict]:
         "* **Pipeline outcomes** come from `pipeline_run`: one event per Jenkins run with its result "
         "(SUCCESS, UNSTABLE, FAILURE, ABORTED), added in Phase 3. Runs before that change have none.\n"
         "* **Deploy markers** (orange) are drawn on every time chart of the three dashboards.\n"
-        "* **Model gate results: pending Phase 4.** They come from `model_trained` events, which only the "
-        "model pipeline writes. None exist yet and none are simulated.",
+        "* **Model training runs and gate results** come from `model_trained` events, written by the model "
+        "pipeline (`Jenkinsfile.model`) for every run, passed or blocked, with each gate's measured value; "
+        "model deploys from `model_deployed`. Live accuracy per model is on the Minotaur model dashboard.",
     )
     deploys = tsvb(
         "minotaur-deploys-over-time",
@@ -1046,6 +1063,133 @@ def delivery() -> list[dict]:
     return [notes, deploys, builds, outcomes, activity, board]
 
 
+# --- Minotaur model (Phase 4) ---------------------------------------------------------------------
+
+LIVE_OUTCOMES = "event : prediction_outcome and from_fallback : false"
+
+
+def accuracy(sid: str, label: str, query: str, *, split: dict | None = None, colour: str = "#54B399") -> dict:
+    """Share of prediction_outcome events with correct : true (Appendix B, FR-M-16)."""
+    return tsvb_series(
+        sid,
+        label,
+        [
+            {
+                "id": f"{sid}-ratio",
+                "type": "filter_ratio",
+                "numerator": kql("correct : true"),
+                "denominator": kql("*"),
+                "metric_agg": "count",
+            }
+        ],
+        query=query,
+        split=split,
+        colour=colour,
+        formatter="percent",
+    )
+
+
+def model() -> list[dict]:
+    notes = markdown(
+        "minotaur-model-notes",
+        "How well does the Minotaur predict?",
+        "**How well does the Minotaur predict, per model version?** (SRS 8.2, FR-M-16)\n\n"
+        "* **Live accuracy** is the share of `prediction_outcome` events with `correct : true`: ten per game, "
+        "at 10 % ... 100 % of game time, written when the game ends. Fallback decisions "
+        "(`from_fallback : true`) never count towards a model (Appendix B).\n"
+        "* `model_version` is the model that made the decision: `model-<build>` for the ML Minotaur, "
+        "`rule-based` for the nearest-exit baseline it replaced.\n"
+        "* **Gate scores** are in the `model_trained` table: accuracy at 50 % of game time (the quality gate, "
+        "FR-M-10) and over all checkpoints (`accuracy_mean`), measured offline on held-out games.\n"
+        "* **Accuracy alert** (FR-M-16): when a model's live accuracy over all checkpoints is more than 10 "
+        "points below its `accuracy_mean` gate score, with at least 300 outcomes, the rule writes a "
+        "document to `minotaur-alerts` (table at the bottom).\n"
+        "* Orange markers are app and model deploys. Filter `source` to compare humans and bots (FR-M-17).",
+    )
+    over_time = tsvb(
+        "minotaur-model-accuracy-over-time",
+        "Live exit-prediction accuracy by model version",
+        AI,
+        [accuracy("acc", "Accuracy", LIVE_OUTCOMES, split=split_terms("model_version.keyword", 10))],
+        interval=">=1h",
+        axis_min="0",
+        description="prediction_outcome, all ten checkpoints, fallback decisions excluded.",
+    )
+    by_version = tsvb(
+        "minotaur-model-accuracy-by-version",
+        "Live accuracy by model version (whole time range)",
+        AI,
+        [accuracy("acc", "All checkpoints", LIVE_OUTCOMES, split=split_terms("model_version.keyword", 10))],
+        deploys=False,
+        kind="top_n",
+        description="Compare with each model's accuracy_mean gate score in the model_trained table.",
+    )
+    at_gate = tsvb(
+        "minotaur-model-accuracy-at-50",
+        "Live accuracy at 50 % of game time (the quality-gate checkpoint)",
+        AI,
+        [
+            accuracy(
+                "acc50",
+                "At 50 %",
+                LIVE_OUTCOMES + " and game_time_pct : 50",
+                split=split_terms("model_version.keyword", 10),
+            )
+        ],
+        deploys=False,
+        kind="top_n",
+        description="Compare with each model's accuracy_at_gate (FR-M-10) in the model_trained table.",
+    )
+    by_source = tsvb(
+        "minotaur-model-accuracy-by-source",
+        "Live accuracy by player (drift, FR-M-17)",
+        AI,
+        [accuracy(f"src{i}", label, f"{LIVE_OUTCOMES} and {q}", colour=c) for i, (label, q, c) in
+         enumerate(PLAYER_GROUPS)],
+        interval=">=1h",
+        axis_min="0",
+        description="Humans against purposeful and aimless bots: a gap is drift the next training run can fix.",
+    )
+    outcomes = tsvb(
+        "minotaur-model-outcomes-volume",
+        "Prediction outcomes by model version",
+        AI,
+        [
+            tsvb_series(
+                "n",
+                "Outcomes",
+                [count()],
+                query=LIVE_OUTCOMES,
+                chart="bar",
+                stacked="stacked",
+                fill=0.8,
+                split=split_terms("model_version.keyword", 10),
+            )  # fmt: skip
+        ],
+        interval=">=1h",
+        description="How many outcomes each accuracy point rests on (the alert needs 300).",
+    )
+    board = dashboard(
+        "minotaur-model",
+        "Minotaur Maze: Minotaur model",
+        "How well does the Minotaur predict, per model version? (SRS 8.2, FR-M-16, FR-M-17)",
+        [
+            (notes, 0, 0, 16, 16),
+            (over_time, 16, 0, 32, 16),
+            (by_version, 0, 16, 16, 12),
+            (at_gate, 16, 16, 16, 12),
+            (outcomes, 32, 16, 16, 12),
+            (by_source, 0, 28, 48, 13),
+            (searches_by_id()["minotaur-model-trained"], 0, 41, 48, 12),
+            (searches_by_id()["minotaur-alert-documents"], 0, 53, 48, 10),
+        ],
+        controls=[("source.keyword", "Player"), ("bot_style.keyword", "Bot style"), ("build.keyword", "Build")],
+        control_view=AI,
+        time_from="now-7d",
+    )
+    return [notes, over_time, by_version, at_gate, by_source, outcomes, board]
+
+
 def searches_by_id() -> dict[str, dict]:
     return {s["id"]: s for s in searches()}
 
@@ -1060,6 +1204,7 @@ def files() -> dict[str, list[dict]]:
         "dashboard-gameplay.ndjson": gameplay(),
         "dashboard-platform.ndjson": platform(),
         "dashboard-delivery.ndjson": delivery(),
+        "dashboard-model.ndjson": model(),
     }
 
 

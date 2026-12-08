@@ -37,6 +37,11 @@ Team rule   every route from a start cell to every exit makes at least
             ``min_route_turns`` turns and passes at least
             ``min_route_decisions`` junctions; exactly ``start_cell_count``
             start cells, spread out across the maze
+Phase 4c    every start cell has one furthest exit (strictly further than
+            the other two), and the start cells are shared out evenly
+            between the three exits by that measure, so under
+            ``game.active_exit: furthest`` every exit is the active exit
+            of the same number of starts (give or take one)
 ==========  ===============================================================
 
 Run ``python -m mazecore.maze`` from ``game/`` to load and validate the level and
@@ -195,6 +200,16 @@ class Maze:
     def exit_distances(self) -> dict[int, dict[Cell, int]]:
         """Per exit id: shortest walkable-path distance from that exit to each cell."""
         return {e.id: g.bfs_distances(self.graph, e.cell) for e in self.exits}
+
+    def furthest_exit(self, cell: Cell) -> int | None:
+        """The exit furthest from ``cell`` by shortest walkable path, if exactly
+        one is (``None`` on a tie or if no exit is reachable). The game's
+        ``game.active_exit: furthest`` rule (``game/app/rules.py``) sends a
+        player starting on ``cell`` to this exit."""
+        reachable = sorted(((d[cell], i) for i, d in self.exit_distances.items() if cell in d), reverse=True)
+        if not reachable or (len(reachable) > 1 and reachable[0][0] == reachable[1][0]):
+            return None
+        return reachable[0][1]
 
     def route_graph(self, exit_id: int) -> dict[Cell, list[Cell]]:
         """The graph routes to ``exit_id`` are counted in: the walkable graph
@@ -440,7 +455,11 @@ def derive_eligible_start_cells(
     * is at least ``min_start_distance`` moves away by shortest walkable path;
     * has at least two distinct routes to it under the endpoint rule;
     * has no route to it with fewer than ``min_route_turns`` turns or fewer
-      than ``min_route_decisions`` junctions, so no way out is straightforward.
+      than ``min_route_decisions`` junctions, so no way out is straightforward;
+
+    and it has exactly one furthest exit (``Maze.furthest_exit``, Phase 4c),
+    so the exit a start sends the player to under ``game.active_exit:
+    furthest`` is never decided by a tie.
     """
     excluded = set(maze.exit_cells).union(*safe_zones.values())
     two_routes = [route_reach(maze, e.id)[1] for e in maze.exits]
@@ -451,19 +470,24 @@ def derive_eligible_start_cells(
         and all(cell in ok for ok in two_routes)
         and all(maze.route_turns[e.id].get(cell, -1) >= settings.min_route_turns for e in maze.exits)
         and all(maze.route_decisions[e.id].get(cell, -1) >= settings.min_route_decisions for e in maze.exits)
+        and maze.furthest_exit(cell) is not None
     ]
     return tuple(sorted(candidates, key=_row_major))
 
 
 def select_start_cells(maze: Maze, eligible: Sequence[Cell], count: int) -> tuple[Cell, ...]:
-    """Choose ``count`` of the eligible cells, spread across the maze, sorted by (y, x).
+    """Choose ``count`` of the eligible cells, spread across the maze and
+    shared out evenly between the exits, sorted by (y, x).
 
-    Farthest-point selection by walking distance: first the cell whose
-    easiest way out is hardest (``route_complexity``), then repeatedly the
-    cell farthest from every cell chosen so far. Ties go to the more complex
-    cell, then to the first in row-major order, so the choice is
-    deterministic. If fewer than ``count`` cells are eligible, all of them
-    are returned (and ``validate_level`` reports the shortfall).
+    Farthest-point selection by walking distance, balanced across exits
+    (Phase 4c): first the cell whose easiest way out is hardest
+    (``route_complexity``); then, repeatedly, among the eligible cells whose
+    furthest exit (``Maze.furthest_exit``) has the fewest chosen cells so
+    far, the cell farthest from every cell chosen so far. Exits with no
+    eligible cell left drop out. Ties go to the more complex cell, then to
+    the first in row-major order, so the choice is deterministic. If fewer
+    than ``count`` cells are eligible, all of them are returned (and
+    ``validate_level`` reports the shortfall).
     """
     order = sorted(eligible, key=_row_major)
     if count <= 0:
@@ -471,11 +495,18 @@ def select_start_cells(maze: Maze, eligible: Sequence[Cell], count: int) -> tupl
     if len(order) <= count:
         return tuple(order)
     complexity = {c: route_complexity(maze, c) for c in order}
+    exit_of = {c: maze.furthest_exit(c) for c in order}
     chosen = [max(order, key=lambda c: complexity[c])]  # max() keeps the first of equals
     nearest = g.bfs_distances(maze.graph, chosen[0])
     gap = {c: nearest[c] for c in order}
     while len(chosen) < count:
-        nxt = max((c for c in order if c not in chosen), key=lambda c: (gap[c], complexity[c]))
+        left = [c for c in order if c not in chosen]
+        per_exit = {exit_of[c]: sum(1 for s in chosen if exit_of[s] == exit_of[c]) for c in left}
+        fewest = min(per_exit.values())
+        nxt = max(
+            (c for c in left if per_exit[exit_of[c]] == fewest),
+            key=lambda c: (gap[c], complexity[c]),
+        )
         chosen.append(nxt)
         dist = g.bfs_distances(maze.graph, nxt)
         for c in order:
@@ -659,6 +690,18 @@ def validate_level(level: Level) -> list[Violation]:
                         f"{where} has a route to exit {e.id} through only {decisions} junctions, "
                         f"every route needs >= {settings.min_route_decisions}",
                     )
+        if maze.furthest_exit(cell) is None:
+            fail("start-furthest-tie", f"{where} has no single furthest exit")
+
+    # Phase 4c: the start cells are shared out evenly between the exits by
+    # their furthest exit, so no exit is the active exit far more often.
+    furthest = [maze.furthest_exit(c) for c in level.start_cells if maze.is_walkable(c)]
+    shares = [furthest.count(e.id) for e in maze.exits]
+    if level.start_cells and max(shares) - min(shares) > 1:
+        fail(
+            "start-balance",
+            f"start cells per furthest exit {shares}: they must differ by at most one",
+        )
 
     derived = set(derive_start_cells(maze, settings, level.safe_zones))
     stored = set(level.start_cells)
@@ -691,6 +734,9 @@ def summary(level: Level) -> dict[str, Any]:
         "safe_zone_sizes": {k: len(v) for k, v in sorted(level.safe_zones.items())},
         "eligible_start_cells": len(level.eligible_start_cells),
         "start_cells": [list(c) for c in level.start_cells],
+        "start_cells_per_furthest_exit": {
+            e.id: sum(1 for c in level.start_cells if maze.furthest_exit(c) == e.id) for e in maze.exits
+        },
         "over_all_starts_and_exits": {
             "min_distance": lowest(maze.exit_distances),
             "min_route_turns": lowest(maze.route_turns),
@@ -710,7 +756,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"INVALID: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(summary(level), indent=2))
-    print("OK: level satisfies FR-G-01, FR-G-02, FR-G-03, FR-G-05, FR-G-17 and the route-complexity rules")
+    print(
+        "OK: level satisfies FR-G-01, FR-G-02, FR-G-03, FR-G-05, FR-G-17, the route-complexity rules "
+        "and the start-balance rule"
+    )
     return 0
 
 

@@ -1,0 +1,24 @@
+{
+ "model_version": "model-p4c-r2",
+ "name": "fun",
+ "passed": true,
+ "measured": {
+  "catch_rate": 0.5667,
+  "caught": 17,
+  "finished": 30,
+  "escaped": 13,
+  "timeout": 0,
+  "fallbacks": 0,
+  "by_style": {
+   "backtracker": 0.4667,
+   "exit_rusher": 0.6667
+  }
+ },
+ "threshold": {
+  "min_catch_rate": 0.4,
+  "max_catch_rate": 0.6,
+  "more_than_games": 29
+ },
+ "reasons": [],
+ "blocking": true
+}

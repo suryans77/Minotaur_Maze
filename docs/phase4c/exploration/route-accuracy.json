@@ -1,0 +1,10 @@
+{
+ "what": "exp_route.py on round-1 data: which approach cell (way into the exit's safe zone) the player uses, given the true exit, on the 313 held-out purposeful games, at checkpoints of game time (%)",
+ "approaches": {"0": [[2, 1], [4, 3], [3, 4], [1, 6]], "1": [[23, 2], [21, 4]], "2": [[15, 22], [19, 22], [14, 23]]},
+ "train_labels_exit_approach": {"0,2": 294, "1,0": 67, "1,1": 194, "2,1": 9, "2,2": 323},
+ "accuracy": {
+  "prior (the approach most start cells' shortest routes use)": {"10": 91.4, "20": 91.4, "30": 91.4, "40": 91.4, "50": 91.4, "60": 91.4, "70": 91.4, "80": 91.4, "90": 91.4, "100": 91.4},
+  "shortest route from the last observed cell (what the Minotaur assumes)": {"10": 91.4, "20": 91.7, "30": 91.7, "40": 92.3, "50": 92.7, "60": 92.7, "70": 92.7, "80": 93.0, "90": 94.2, "100": 85.6},
+  "LightGBM approach model": {"10": 91.1, "20": 93.0, "30": 92.0, "40": 93.3, "50": 92.0, "60": 92.0, "70": 93.6, "80": 96.2, "90": 99.0, "100": 97.4}
+ }
+}
