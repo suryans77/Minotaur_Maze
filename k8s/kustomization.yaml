@@ -14,6 +14,8 @@ resources:
   - minotaur.yaml
   - frontend.yaml
   - ingress.yaml
+  # NFR-04: game -> minotaur decisions through ingress-nginx, per request.
+  - minotaur-lb.yaml
   # Phase 5: the HPA owns minotaur's replica count; disruption budgets.
   - hpa.yaml
   - pdb.yaml

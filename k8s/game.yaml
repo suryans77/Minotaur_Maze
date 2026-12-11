@@ -53,9 +53,10 @@ spec:
           image: minotaur-maze/game:set-by-deploy
           imagePullPolicy: IfNotPresent
           env:
-            # The minotaur Service (load balancer 2, SRS Appendix D).
+            # The minotaur pods through ingress-nginx (load balancer 2, SRS
+            # Appendix D), balanced per request: see minotaur-lb.yaml (NFR-04).
             - name: MINOTAUR_URL
-              value: http://minotaur
+              value: http://minotaur-lb
             # preStop waits at most this long, leaving time for SIGTERM handling.
             - name: DRAIN_TIMEOUT_SECONDS
               value: "55"

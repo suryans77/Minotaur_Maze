@@ -1,0 +1,52 @@
+# NFR-04: decisions balanced per request, not per connection (Phase 5).
+#
+# The game server keeps HTTP keep-alive connections to the minotaur service,
+# and kube-proxy balances connections, not requests. Pods the HPA adds after
+# those connections exist would get almost no decisions. So the game reaches
+# minotaur through ingress-nginx instead, which balances every request round
+# robin over the Ready minotaur pods and follows their endpoints as the HPA
+# adds and removes pods. Measured offline with the unchanged game client
+# (docs/PHASE5_GATE.md): per connection, up to +319 % after a scale-up; per
+# request, within 0.1 %.
+#
+#   game --http://minotaur-lb--> (ExternalName) ingress-nginx controller
+#        --Host: minotaur-lb--> this Ingress --> minotaur pods (per request)
+#
+# Only requests that carry Host: minotaur-lb match this rule, so the public
+# routes in ingress.yaml are unchanged. The minotaur Service itself stays
+# (Jenkinsfile.model verifies through http://minotaur/health).
+apiVersion: v1
+kind: Service
+metadata:
+  name: minotaur-lb
+  namespace: minotaur
+  labels:
+    app.kubernetes.io/name: minotaur
+    app.kubernetes.io/part-of: minotaur-maze
+spec:
+  type: ExternalName
+  externalName: ingress-nginx-controller.ingress-nginx.svc.cluster.local
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: minotaur-decide
+  namespace: minotaur
+  labels:
+    app.kubernetes.io/name: minotaur
+    app.kubernetes.io/part-of: minotaur-maze
+  annotations:
+    nginx.ingress.kubernetes.io/load-balance: round_robin
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: minotaur-lb
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: minotaur
+                port:
+                  name: http
