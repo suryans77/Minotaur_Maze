@@ -5,8 +5,10 @@
 # through a Kustomize overlay, so every build changes the pod template and
 # Kubernetes rolls out the new image. There is no `latest` tag anywhere.
 #
-# One replica for now: the whole stack shares a 16 GB machine (SRS §7.1).
-# FR-D-10 asks for at least 2; that comes with the Phase 4 scaling work.
+# Two replicas (FR-D-10, Phase 5). There is no HPA on game (FR-D-13 was
+# removed in SRS v2): game pods hold WebSockets and are I/O-bound. A player's
+# WebSocket stays on the pod that accepted it; the Ingress's cookie affinity
+# keeps their /api calls on the same pod (k8s/ingress.yaml).
 #
 # Drain-and-finish (FR-D-18): on termination the preStop hook stops new games
 # and waits for games in progress to end; the grace period covers a whole
@@ -21,7 +23,7 @@ metadata:
     app.kubernetes.io/name: game
     app.kubernetes.io/part-of: minotaur-maze
 spec:
-  replicas: 1
+  replicas: 2
   revisionHistoryLimit: 5
   selector:
     matchLabels:

@@ -1,9 +1,23 @@
 # minotaur: the Minotaur decision service (SRS Appendix D): stateless
-# POST /decide, rule-based until Phase 4. The game reaches it through this
-# Service (load balancer 2) at http://minotaur.
+# POST /decide; the ML Minotaur when a model is baked into the image, the
+# rule-based one otherwise. The game reaches it through this Service (load
+# balancer 2) at http://minotaur. Internal only: no Ingress route.
 #
-# Image placeholder and replica count: see k8s/game.yaml. The HPA on this
-# Deployment (FR-D-12) arrives in Phase 4. Internal only: no Ingress route.
+# Image placeholder: see k8s/game.yaml.
+#
+# Phase 5 (FR-D-10, FR-D-12): the replica count belongs to the HPA in
+# k8s/hpa.yaml (2-10 pods at 35% CPU), so this Deployment deliberately has no
+# `replicas` field. If it had one, every deploy would reset the scaled-out
+# Deployment to that number in the middle of a load test. The CPU request
+# below is what the 35% is measured against; without it the HPA shows
+# <unknown> and never scales.
+#
+# Zero downtime (FR-D-16, FR-D-17, NFR-05): a new pod gets traffic only once
+# /health answers, which is after the model has loaded (minotaur/app/main.py
+# loads it before serving). On termination, the preStop sleep keeps the old
+# pod serving for 5 s while kube-proxy removes it from the Service, so no
+# decision is sent to a pod that is shutting down; uvicorn then finishes the
+# requests in flight on SIGTERM.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,8 +27,9 @@ metadata:
     app.kubernetes.io/name: minotaur
     app.kubernetes.io/part-of: minotaur-maze
 spec:
-  replicas: 1
   revisionHistoryLimit: 5
+  # A new pod must stay ready this long before the rollout moves on.
+  minReadySeconds: 5
   selector:
     matchLabels:
       app.kubernetes.io/name: minotaur
@@ -30,6 +45,7 @@ spec:
         app.kubernetes.io/part-of: minotaur-maze
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -55,6 +71,19 @@ spec:
             limits:
               cpu: 500m
               memory: 192Mi
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          # Model load and warm-up happen before /health answers; allow up to
+          # 60 s for them before liveness applies (a cold node under load).
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 30
           readinessProbe:
             httpGet:
               path: /health
@@ -66,7 +95,6 @@ spec:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 10
             periodSeconds: 10
             timeoutSeconds: 2
             failureThreshold: 3

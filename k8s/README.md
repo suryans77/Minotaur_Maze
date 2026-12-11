@@ -4,8 +4,11 @@
 |---|---|---|
 | `namespace.yaml` | Namespace `minotaur` | `deploy` role, every build |
 | `game.yaml` | Deployment and ClusterIP Service `game` | `deploy` role, every build |
-| `minotaur.yaml` | Deployment and ClusterIP Service `minotaur` (Phase 1: `/health` only) | `deploy` role, every build |
-| `ingress.yaml` | Ingress `minotaur-maze`: any host, `/` → `game` | `deploy` role, every build |
+| `minotaur.yaml` | Deployment and ClusterIP Service `minotaur` (`/decide`, `/health`); no `replicas`, the HPA owns it | `deploy` role, every build |
+| `ingress.yaml` | Ingress `minotaur-maze`: any host; `/ws` and `/api` → `game`, `/` → `frontend`; cookie affinity, long WebSocket timeouts | `deploy` role, every build |
+| `frontend.yaml` | Deployment and ClusterIP Service `frontend` (nginx, static site) | `deploy` role, every build |
+| `hpa.yaml` | HorizontalPodAutoscaler `minotaur`: 2–10 replicas at 35 % CPU (FR-D-12), Phase 5 | `deploy` role, every build |
+| `pdb.yaml` | PodDisruptionBudgets `game`, `minotaur`, `frontend`: `minAvailable: 1`, Phase 5 | `deploy` role, every build |
 | `datagen.yaml` | Deployment `game-datagen` (`replicas: 0`) and NodePort Service `game-datagen` (30800), Phase 3 | `deploy` role, every build. Scaled up only by `Jenkinsfile.datagen` |
 | `kustomization.yaml` | Lists the files above | |
 | `filebeat.yaml` | Filebeat DaemonSet, its ConfigMap and read-only RBAC, in `kube-system` | `k8s_cluster` role |
@@ -39,12 +42,25 @@ kubectl -n minotaur scale deployment/game-datagen --replicas=1   # Jenkinsfile.d
 kubectl -n minotaur scale deployment/game-datagen --replicas=0   # and always this afterwards
 ```
 
-## Phase 1 settings
+## Settings (Phase 5)
 
-- **Replicas:** 1 each, to fit the 16 GB machine. FR-D-10's two replicas and
-  the HPA come in Phase 4.
-- **Rolling updates:** `maxUnavailable: 0`, `maxSurge: 1` (FR-D-16).
-- **Probes:** readiness and liveness on `/health` (FR-D-17).
+- **Replicas:**
+  - `game` 2 and `frontend` 2 (FR-D-10);
+  - `minotaur` 2–10 under the HPA. Scale-up: up to +4 pods or +100 % per
+    15 s. Scale-down: 180 s stabilisation, at most −2 pods per minute.
+  - The first apply after `replicas` was removed from `minotaur.yaml` sets
+    the Deployment to the default 1 for a moment; the HPA raises it to 2.
+- **Rolling updates:** `maxUnavailable: 0`, `maxSurge: 1` (FR-D-16);
+  `revisionHistoryLimit: 5` for `kubectl rollout undo`.
+- **Probes:** readiness and liveness on `/health` (FR-D-17). `minotaur` also
+  has a startup probe of up to 60 s while the model loads, and
+  `minReadySeconds: 5`.
+- **Shutdown:**
+  - `game`: `preStop` drain (`python -m app.drain`): `/ready` 503, new games
+    refused with 1013, games in progress finish. `terminationGracePeriodSeconds:
+    60` ≥ the 45 s game limit + 10 s (`game/test/test_drain_budget.py`).
+  - `minotaur` and `frontend`: `preStop` sleep 5 s, so the endpoint is gone
+    before the process stops. Grace period 30 s for `minotaur`.
 - **Requests and limits:**
 
   | Pod | Requests | Limits |
@@ -53,9 +69,13 @@ kubectl -n minotaur scale deployment/game-datagen --replicas=0   # and always th
   | minotaur | 50m CPU, 96Mi | 500m CPU, 192Mi |
   | filebeat | 50m CPU, 100Mi | 200m CPU, 200Mi |
 
-- **Security:** app pods run as uid 10001 with a read-only root filesystem, no
-  privilege escalation, all capabilities dropped, and no service account token.
-  Filebeat runs as root, because the node's log files are root-only; its log
-  mounts are read-only.
-- **Not yet:** WebSocket timeouts and session affinity on the Ingress (Phase 2);
-  `preStop` drain and the 60 s grace period (Phase 4).
+  The CPU request is what the HPA's 35 % refers to. The latency gate
+  (`Jenkinsfile.model`) measures the model under the minotaur limits.
+- **Security:** app pods run as uid 10001 with a read-only root filesystem,
+  no privilege escalation, all capabilities dropped, and no service account
+  token. Filebeat runs as root, because the node's log files are root-only;
+  its log mounts are read-only.
+
+Tests that use these settings (live; need approval, see `docs/APPROVALS.md`):
+`ops/load-test.sh`, `ops/zero-downtime-test.sh`, `ops/rollback.sh`,
+`ops/fallback-test.sh`.

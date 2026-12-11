@@ -14,5 +14,8 @@ resources:
   - minotaur.yaml
   - frontend.yaml
   - ingress.yaml
+  # Phase 5: the HPA owns minotaur's replica count; disruption budgets.
+  - hpa.yaml
+  - pdb.yaml
   # Scaled to 0; the dataset generator scales it up (Build Plan, Phase 3).
   - datagen.yaml

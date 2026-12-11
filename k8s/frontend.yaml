@@ -1,9 +1,13 @@
 # frontend: the static canvas client, served by nginx (non-root, read-only
 # root filesystem; nginx writes only under /tmp, an emptyDir).
 #
-# Image placeholder and replica count: see k8s/game.yaml. The page carries the
-# build number in id="build" (FR-G-14), which the pipeline's smoke test reads
-# through the Ingress.
+# Image placeholder: see k8s/game.yaml. The page carries the build number in
+# id="build" (FR-G-14), which the pipeline's smoke test reads through the
+# Ingress.
+#
+# Phase 5: two replicas, so deleting one pod is not an outage (NFR-06), and a
+# 5 s preStop sleep so the Ingress stops sending a terminating pod requests
+# before nginx exits (NFR-05: zero failed requests in the curl loop).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,7 +17,7 @@ metadata:
     app.kubernetes.io/name: frontend
     app.kubernetes.io/part-of: minotaur-maze
 spec:
-  replicas: 1
+  replicas: 2
   revisionHistoryLimit: 5
   selector:
     matchLabels:
@@ -51,6 +55,10 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           resources:
             requests:
               cpu: 10m

@@ -1,0 +1,48 @@
+# PodDisruptionBudgets (Phase 5, NFR-06): a voluntary disruption, such as
+# `kubectl drain` of the node or an eviction, never takes the last ready pod
+# of game, minotaur or frontend. Rolling updates are not evictions; they are
+# governed by maxUnavailable: 0 / maxSurge: 1 in each Deployment (FR-D-16).
+#
+# On a one-node Minikube a node drain cannot keep anything up anyway; these
+# budgets document the availability promise and keep it on a larger cluster.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: game
+  namespace: minotaur
+  labels:
+    app.kubernetes.io/name: game
+    app.kubernetes.io/part-of: minotaur-maze
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: game
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: minotaur
+  namespace: minotaur
+  labels:
+    app.kubernetes.io/name: minotaur
+    app.kubernetes.io/part-of: minotaur-maze
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: minotaur
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: frontend
+  namespace: minotaur
+  labels:
+    app.kubernetes.io/name: frontend
+    app.kubernetes.io/part-of: minotaur-maze
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: frontend
