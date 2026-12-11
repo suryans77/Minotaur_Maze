@@ -25,8 +25,40 @@
 // only when config/game.yaml changed, failing the build outside 40-60 %.
 // Models themselves are trained, gated and deployed by Jenkinsfile.model.
 //
-// Later phases add: Trivy (report only) and notifications (SRS §6.2 steps
-// 9, 13).
+// Phase 5/6 added: the Trivy image scan, report only (SRS §6.2 step 9,
+// NFR-08), run beside the integration test so it costs no wall time; the
+// Ansible Vault password passed to the deploy playbook once the encrypted
+// vault file exists (FR-D-21); and a notification of every result (step 13,
+// ci/notify.sh).
+
+// Runs an ansible-playbook command line. Once ansible/group_vars/all/vault.yml
+// (encrypted, FR-D-20) is in the repository, every playbook run needs the
+// vault password: Jenkins passes it from the Secret file credential
+// `ansible-vault-password` with --vault-password-file (FR-D-21). The password
+// is never in the repository or in the log.
+def runAnsible(String args) {
+    if (fileExists('ansible/group_vars/all/vault.yml')) {
+        withCredentials([file(credentialsId: 'ansible-vault-password', variable: 'VAULT_PASSWORD_FILE')]) {
+            sh "ansible-playbook --vault-password-file \"\$VAULT_PASSWORD_FILE\" ${args}"
+        }
+    } else {
+        sh "ansible-playbook ${args}"
+    }
+}
+
+// Build notification (SRS §6.2 step 13): to the log and notification.json
+// always, and to Telegram only if both optional credentials exist.
+def notifyResult(String summaryFile) {
+    def result = currentBuild.currentResult
+    try {
+        withCredentials([string(credentialsId: 'notify-telegram-token', variable: 'TELEGRAM_TOKEN'),
+                         string(credentialsId: 'notify-telegram-chat', variable: 'TELEGRAM_CHAT')]) {
+            sh "bash ci/notify.sh '${result}' '${summaryFile}'"
+        }
+    } catch (err) {
+        sh "bash ci/notify.sh '${result}' '${summaryFile}' || true"
+    }
+}
 
 pipeline {
     agent any
@@ -249,6 +281,10 @@ pipeline {
             }
         }
 
+        // The integration test gates the push; the Trivy scan only reports.
+        // They are independent, so they run side by side.
+        stage('Test and scan images') {
+            parallel {
         // SRS §6.2 step 6: the images just built, wired together exactly as on
         // the cluster (bots -> frontend nginx -> game -> minotaur), and one bot
         // of each style plays a whole game. Every game must reach `end` and
@@ -276,6 +312,25 @@ pipeline {
                 always {
                     sh 'docker compose -p "$CI_PROJECT" --profile bots down --volumes --remove-orphans || true'
                 }
+            }
+        }
+        // SRS §6.2 step 9, NFR-08: Trivy reports, never blocks. Vulnerabilities
+        // in the three deployable images, and dependencies plus
+        // misconfigurations (Dockerfiles, k8s/) in the checkout. Reports are
+        // archived with the build (trivy/*.json for every severity, *.txt for
+        // HIGH and CRITICAL); a summary line per target is in the log.
+        stage('Image scan') {
+            steps {
+                // The script itself always exits 0; this only catches the
+                // unexpected, and even then leaves the build result alone.
+                catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {
+                    sh '''
+                        bash ci/trivy-scan.sh trivy image "$GAME_IMAGE" "$MINOTAUR_IMAGE" "$FRONTEND_IMAGE"
+                        bash ci/trivy-scan.sh trivy fs
+                    '''
+                }
+            }
+        }
             }
         }
 
@@ -306,11 +361,10 @@ pipeline {
                 // ansible/roles/deploy: refreshes the Jenkins kubeconfig (Phase 0
                 // helper), applies k8s/ with every image pinned to this build,
                 // waits for every rollout and checks the running images.
-                sh '''
-                    ansible-playbook -i ansible/inventory/hosts.yml ansible/deploy.yml \
-                      -e build_number="$TAG" \
-                      -e dockerhub_namespace="$DOCKERHUB_NAMESPACE"
-                '''
+                script {
+                    runAnsible('-i ansible/inventory/hosts.yml ansible/deploy.yml ' +
+                               '-e build_number="$TAG" -e dockerhub_namespace="$DOCKERHUB_NAMESPACE"')
+                }
             }
         }
 
@@ -388,6 +442,26 @@ pipeline {
                           || echo "pipeline_run not recorded (is ELK running?)"
                     '''
                 }
+                archiveArtifacts artifacts: 'trivy/**', allowEmptyArchive: true
+                // What the notification says about this build (no secrets).
+                withEnv(["RUN_RESULT=${currentBuild.currentResult}"]) {
+                    sh '''
+                        mkdir -p notify
+                        {
+                            if [ "$RUN_RESULT" = SUCCESS ] || [ "$RUN_RESULT" = UNSTABLE ]; then
+                                model=$(curl -fsS --max-time 5 "${APP_URL}api/info" 2>/dev/null \
+                                  | sed -n 's/.*"model_version":"\\([^"]*\\)".*/\\1/p')
+                                echo "Deployed build $TAG: $GAME_IMAGE, $MINOTAUR_IMAGE, $FRONTEND_IMAGE"
+                                echo "Minotaur model: ${model:-unknown}. App: $APP_URL"
+                            else
+                                echo "Build $TAG did not deploy ($RUN_RESULT). Nothing was pushed unless the Push stage passed."
+                            fi
+                            ls trivy/*.json >/dev/null 2>&1 && echo "Trivy reports archived (report only)."
+                        } > notify/summary.txt
+                    '''
+                }
+                notifyResult('notify/summary.txt')
+                archiveArtifacts artifacts: 'notify/**', allowEmptyArchive: true
             }
         }
         failure {
@@ -404,6 +478,7 @@ pipeline {
                 docker compose -p "$CI_PROJECT" --profile bots down --volumes --remove-orphans >/dev/null 2>&1 || true
                 docker image rm "$GAME_IMAGE" "$MINOTAUR_IMAGE" "$FRONTEND_IMAGE" "$SIMBOTS_IMAGE" "$TRAINER_IMAGE" >/dev/null 2>&1 || true
                 rm -f minotaur/model/model.txt minotaur/model/metadata.json
+                rm -rf trivy notify
             '''
         }
     }
