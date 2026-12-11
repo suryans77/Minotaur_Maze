@@ -32,3 +32,7 @@ Thumbs.db
 # (minotaur/Dockerfile); models are versioned as images, never committed.
 minotaur/model/*
 !minotaur/model/README.md
+
+# Evidence from the ops/ test scripts (load, zero-downtime, fallback, rebuild):
+# summarised in docs/PHASE5_GATE.md and docs/PHASE6_GATE.md, not committed.
+ops/out/
