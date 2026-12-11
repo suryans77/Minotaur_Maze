@@ -34,8 +34,22 @@ kubectl -n "$NAMESPACE" rollout status "deployment/$target" --timeout=300s
 after=$(image)
 log "deployment/$target: $before -> $after"
 if [ "$target" = minotaur ]; then
-    for _ in 1 2 3 4 5; do
-        kubectl -n "$NAMESPACE" exec deploy/game -- python -c \
-            "import json, urllib.request; h = json.load(urllib.request.urlopen('http://minotaur/health', timeout=3)); print(h['model_version'], h['config_hash'])"
+    # What the Service answers, as the game calls it: 5 answers in a row. For
+    # a few seconds after the rollout, kube-proxy may still route to a removed
+    # pod (a pod template without the preStop sleep), so a probe that gets no
+    # answer is reported and retried, not fatal.
+    answers=0
+    for attempt in $(seq 1 20); do
+        if line=$(kubectl -n "$NAMESPACE" exec deploy/game -- python -c \
+            "import json, urllib.request; h = json.load(urllib.request.urlopen('http://minotaur/health', timeout=3)); print(h['model_version'], h['config_hash'])" 2>/dev/null); then
+            echo "$line"
+            answers=$((answers + 1))
+            [ "$answers" -lt 5 ] || break
+        else
+            log "probe $attempt: no answer from http://minotaur/health yet"
+            answers=0
+            sleep 2
+        fi
     done
+    [ "$answers" -ge 5 ] || { log "the minotaur Service did not answer 5 times in a row"; exit 1; }
 fi
