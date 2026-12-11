@@ -7,7 +7,8 @@
 # count query if Elasticsearch answers. Changes nothing, so it needs no
 # CONFIRM. Checks, each PASS/FAIL:
 #
-#   1. the minotaur Deployment's image tag is the model version;
+#   1. every Ready minotaur pod has that model_version baked in (the image
+#      tag is only reported: an app build re-tags the same model);
 #   2. every Ready minotaur pod serves a model.txt byte-identical to
 #      model/approved/<version>/ (SHA256SUMS);
 #   3. the minotaur Service answers /health with that version, seen from
@@ -43,13 +44,19 @@ check() { # check <what> <got> <want>
     fi
 }
 
+# The tag is the model version after a model pipeline deploy, or the app
+# build number after an app pipeline deploy, which carries the production
+# model forward. So the tag is reported; the model inside each pod is checked.
 image=$(kubectl -n "$NAMESPACE" get deploy minotaur -o jsonpath='{.spec.template.spec.containers[0].image}')
-check "minotaur image tag" "${image##*:}" "$version"
+echo "INFO  minotaur image: $image"
 
 pods=$(kubectl -n "$NAMESPACE" get pods -l app.kubernetes.io/name=minotaur \
     -o jsonpath='{range .items[?(@.status.containerStatuses[0].ready==true)]}{.metadata.name}{" "}{end}')
 [ -n "$pods" ] || { echo "FAIL  no Ready minotaur pod"; failed=1; }
+meta='import json; print(json.load(open("/opt/minotaur/model/metadata.json"))["model_version"])'
 for pod in $pods; do
+    got=$(kubectl -n "$NAMESPACE" exec "$pod" -- python -c "$meta" 2>/dev/null || true)
+    check "model_version baked into $pod" "${got:-missing}" "$version"
     got=$(kubectl -n "$NAMESPACE" exec "$pod" -- sha256sum /opt/minotaur/model/model.txt 2>/dev/null | cut -c1-64 || true)
     check "model.txt in $pod" "${got:-missing}" "$want"
 done

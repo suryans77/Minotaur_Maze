@@ -92,6 +92,13 @@ def balance(per_pod: Mapping[str, list[float]], tolerance: float = TOLERANCE, mi
             "skipped": skipped,
         }
     mean = sum(judged.values()) / len(judged)
+    if mean == 0:
+        return {
+            "passed": None,
+            "reason": "no requests in the window: nothing to compare",
+            "pods": judged,
+            "skipped": skipped,
+        }
     deviation = {pod: (n - mean) / mean for pod, n in judged.items()}
     worst = max(deviation, key=lambda pod: abs(deviation[pod]))
     passed = all(abs(d) <= tolerance for d in deviation.values())

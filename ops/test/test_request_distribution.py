@@ -97,3 +97,16 @@ def test_main_reads_saved_logs(tmp_path, capsys):
 def test_main_without_events_is_exit_2(tmp_path):
     (tmp_path / "minotaur-1.log").write_text("nothing here\n")
     assert rd.main(["--from-dir", str(tmp_path)]) == 2
+
+
+def test_idle_ready_pod_fails_when_every_pod_is_judged():
+    # The steady window judges every Ready pod (min_requests=0): a pod that got
+    # no decisions at all is -100 % of the mean, not "not judged".
+    verdict = rd.balance({"a": [1.0] * 100, "b": [1.0] * 100, "idle": []}, min_requests=0)
+    assert verdict["passed"] is False
+    assert verdict["deviation"]["idle"] == -1.0
+    assert verdict["skipped"] == []
+
+
+def test_no_requests_at_all_cannot_be_judged():
+    assert rd.balance({"a": [], "b": []}, min_requests=0)["passed"] is None

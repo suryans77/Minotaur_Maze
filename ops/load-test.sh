@@ -49,16 +49,18 @@ set -e
 bots_done=$(date -u +%Y-%m-%dT%H:%M:%S)
 peak_window=$(( $(date -u +%s) - start ))
 
-log "games done (exit $bots_status); watching scale-down for 240 s"
-sleep 240
-kill "$watcher" 2>/dev/null || true
-snapshot > "$out/after.txt"
-
+# The pods' logs first, while every pod that served the load still exists: the
+# HPA may remove pods during the scale-down watch, and their logs with them.
 mkdir -p "$out/logs"
 since=$(( $(date -u +%s) - start + 30 ))s
 for pod in $(kubectl -n "$NAMESPACE" get pods -l app.kubernetes.io/name=minotaur -o jsonpath='{.items[*].metadata.name}'); do
     kubectl -n "$NAMESPACE" logs "$pod" --since="$since" > "$out/logs/$pod.log" || true
 done
+
+log "games done (exit $bots_status); watching scale-down for 240 s"
+sleep 240
+kill "$watcher" 2>/dev/null || true
+snapshot > "$out/after.txt"
 
 peak=$(awk -F, 'NR > 1 && $5 != "" && $5 > max { max = $5 } END { print max + 0 }' "$out/scaling.csv")
 # Steady window: from the first sample at the peak replica count to the end of
@@ -71,9 +73,17 @@ echo "== whole run ==" | tee "$out/distribution.txt"
 python3 "$(dirname "$0")/request_distribution.py" --from-dir "$out/logs" --min-requests 50 \
     --json-out "$out/distribution.json" | tee -a "$out/distribution.txt"
 echo "== steady window $steady_from .. $bots_done (UTC, at $peak Ready pods) ==" | tee -a "$out/distribution.txt"
-python3 "$(dirname "$0")/request_distribution.py" --from-dir "$out/logs" --min-requests 50 \
-    --after "$steady_from" --before "$bots_done" \
-    --json-out "$out/distribution-steady.json" | tee -a "$out/distribution.txt"
+if [ -n "$steady_from" ] && [[ "$steady_from" < "$bots_done" ]]; then
+    # Every pod is judged here (--min-requests 0): all of them were Ready for
+    # the whole window, so a pod that received nothing is -100 %, not skipped.
+    python3 "$(dirname "$0")/request_distribution.py" --from-dir "$out/logs" --min-requests 0 \
+        --after "$steady_from" --before "$bots_done" \
+        --json-out "$out/distribution-steady.json" | tee -a "$out/distribution.txt"
+else
+    echo "NFR-04 not judged by this run: the HPA reached its peak ($peak pods) at ${steady_from:-never}," \
+        "after the games ended at $bots_done. Play longer (more games per style) to hold the load." \
+        | tee -a "$out/distribution.txt"
+fi
 set -e
 
 log "games: exit $bots_status (0 = all complete); load window ${peak_window}s"
