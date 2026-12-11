@@ -137,7 +137,11 @@ pipeline {
                     // FR-M-14: a push runs the pipeline only if it changed model/ or features/.
                     def pushed = !currentBuild.getBuildCauses('com.cloudbees.jenkins.GitHubPushCause').isEmpty()
                     if (pushed) {
-                        env.PREVIOUS = scmVars.GIT_PREVIOUS_SUCCESSFUL_COMMIT ?: ''
+                        // The last successful build's commit; else the last build's.
+                        // The git plugin does not count an UNSTABLE build (e.g. a
+                        // promote run waiting for the app pipeline) as successful, and
+                        // without a fallback every later push would start a train run.
+                        env.PREVIOUS = scmVars.GIT_PREVIOUS_SUCCESSFUL_COMMIT ?: (scmVars.GIT_PREVIOUS_COMMIT ?: '')
                         // Approved models this push added or changed: promote, never train.
                         def approved = sh(returnStdout: true, script: '''
                             [ -z "$PREVIOUS" ] && exit 0
