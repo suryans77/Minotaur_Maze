@@ -567,7 +567,9 @@ print(json.load(urllib.request.urlopen(url, timeout=3))[sys.argv[2]])'
                             echo "Model ${MODEL_TAG:-?} (${RUN_MODE:-?}) result $RUN_RESULT."
                             if [ -f "${ART:-x}/verdict.txt" ]; then cat "$ART/verdict.txt"; fi
                             if [ "$RUN_RESULT" = SUCCESS ] || [ "$RUN_RESULT" = UNSTABLE ]; then
-                                [ -f "${ART:-x}/model_deployed.json" ] && echo "Deployed ${MINOTAUR_IMAGE:-?}."
+                                # An if, not `[ ] && echo`: a dry run deploys nothing,
+                                # and the group must still exit 0.
+                                if [ -f "${ART:-x}/model_deployed.json" ]; then echo "Deployed ${MINOTAUR_IMAGE:-?}."; fi
                             fi
                         } > notify/summary.txt
                     '''

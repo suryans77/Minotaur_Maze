@@ -456,7 +456,11 @@ pipeline {
                             else
                                 echo "Build $TAG did not deploy ($RUN_RESULT). Nothing was pushed unless the Push stage passed."
                             fi
-                            ls trivy/*.json >/dev/null 2>&1 && echo "Trivy reports archived (report only)."
+                            # An if, not `ls && echo`: with no reports (a build that
+                            # failed before the scan) the group must still exit 0.
+                            if ls trivy/*.json >/dev/null 2>&1; then
+                                echo "Trivy reports archived (report only)."
+                            fi
                         } > notify/summary.txt
                     '''
                 }
