@@ -1,7 +1,7 @@
 # Architecture
 
 These diagrams describe the system as built: the gameplay and model frozen
-in `7def85f`, plus the Phase 5/6 infrastructure in the working tree. They
+in `7def85f`, plus the Phase 5/6 infrastructure (`a0bb8bf`..`2739263`). They
 render on GitHub (Mermaid).
 
 ## 1. System

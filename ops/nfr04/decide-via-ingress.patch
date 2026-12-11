@@ -1,0 +1,84 @@
+diff -ruN a/k8s/game.yaml b/k8s/game.yaml
+--- a/k8s/game.yaml
++++ b/k8s/game.yaml
+@@ -53,9 +53,10 @@
+           image: minotaur-maze/game:set-by-deploy
+           imagePullPolicy: IfNotPresent
+           env:
+-            # The minotaur Service (load balancer 2, SRS Appendix D).
++            # The minotaur pods through ingress-nginx (load balancer 2, SRS
++            # Appendix D), balanced per request: see minotaur-lb.yaml (NFR-04).
+             - name: MINOTAUR_URL
+-              value: http://minotaur
++              value: http://minotaur-lb
+             # preStop waits at most this long, leaving time for SIGTERM handling.
+             - name: DRAIN_TIMEOUT_SECONDS
+               value: "55"
+diff -ruN a/k8s/kustomization.yaml b/k8s/kustomization.yaml
+--- a/k8s/kustomization.yaml
++++ b/k8s/kustomization.yaml
+@@ -14,6 +14,8 @@
+   - minotaur.yaml
+   - frontend.yaml
+   - ingress.yaml
++  # NFR-04: game -> minotaur decisions through ingress-nginx, per request.
++  - minotaur-lb.yaml
+   # Phase 5: the HPA owns minotaur's replica count; disruption budgets.
+   - hpa.yaml
+   - pdb.yaml
+diff -ruN a/k8s/minotaur-lb.yaml b/k8s/minotaur-lb.yaml
+--- a/k8s/minotaur-lb.yaml
++++ b/k8s/minotaur-lb.yaml
+@@ -0,0 +1,52 @@
++# NFR-04: decisions balanced per request, not per connection (Phase 5).
++#
++# The game server keeps HTTP keep-alive connections to the minotaur service,
++# and kube-proxy balances connections, not requests. Pods the HPA adds after
++# those connections exist would get almost no decisions. So the game reaches
++# minotaur through ingress-nginx instead, which balances every request round
++# robin over the Ready minotaur pods and follows their endpoints as the HPA
++# adds and removes pods. Measured offline with the unchanged game client
++# (docs/PHASE5_GATE.md): per connection, up to +319 % after a scale-up; per
++# request, within 0.1 %.
++#
++#   game --http://minotaur-lb--> (ExternalName) ingress-nginx controller
++#        --Host: minotaur-lb--> this Ingress --> minotaur pods (per request)
++#
++# Only requests that carry Host: minotaur-lb match this rule, so the public
++# routes in ingress.yaml are unchanged. The minotaur Service itself stays
++# (Jenkinsfile.model verifies through http://minotaur/health).
++apiVersion: v1
++kind: Service
++metadata:
++  name: minotaur-lb
++  namespace: minotaur
++  labels:
++    app.kubernetes.io/name: minotaur
++    app.kubernetes.io/part-of: minotaur-maze
++spec:
++  type: ExternalName
++  externalName: ingress-nginx-controller.ingress-nginx.svc.cluster.local
++---
++apiVersion: networking.k8s.io/v1
++kind: Ingress
++metadata:
++  name: minotaur-decide
++  namespace: minotaur
++  labels:
++    app.kubernetes.io/name: minotaur
++    app.kubernetes.io/part-of: minotaur-maze
++  annotations:
++    nginx.ingress.kubernetes.io/load-balance: round_robin
++spec:
++  ingressClassName: nginx
++  rules:
++    - host: minotaur-lb
++      http:
++        paths:
++          - path: /
++            pathType: Prefix
++            backend:
++              service:
++                name: minotaur
++                port:
++                  name: http

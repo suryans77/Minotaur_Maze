@@ -1,8 +1,8 @@
 # Requirement traceability matrix
 
 Every requirement in [SRS.md](SRS.md) (v2), as of **2026-12-11**. The basis is
-commit `7def85f` plus the uncommitted Phase 4 integration and the Phase 5/6
-infrastructure.
+commit `7def85f` plus the Phase 4 integration and the Phase 5/6
+infrastructure (`a0bb8bf`..`2739263`, local, not yet pushed).
 
 **Status codes**, as defined for this review:
 

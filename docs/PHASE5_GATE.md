@@ -6,7 +6,8 @@ Checked on **2026-12-11** on the demo machine:
 - Minikube v1.37, docker driver, 6 GB cap; the node reports 16 CPUs.
 - metrics-server and ingress addons enabled.
 
-The work is **uncommitted** in the working tree on top of `7def85f`.
+The work is committed locally on `main` (`a0bb8bf`..`2739263`, seven
+commits on top of `7def85f`) and **not pushed**.
 Nothing in this phase has been applied to the cluster or run in Jenkins:
 every live step waits for approval ([APPROVALS.md](APPROVALS.md)). The
 gameplay and the model are unchanged (final audit, frozen-file comparison).
@@ -16,7 +17,7 @@ gameplay and the model are unchanged (final audit, frozen-file comparison).
 | Gate item | Status | Evidence |
 |---|---|---|
 | Under load, `minotaur` scales to at least 6 pods and p95 latency returns under 20 ms | **PENDING** (approval A5) | HPA written and accepted by a server-side dry run. The test is `ops/load-test.sh`. Measured locally: one 0.5-CPU pod at 40 games gives p95 128.6 ms (FAIL), and at 8 games 2.8 ms. So the criterion depends on the HPA spreading the load. Not yet measured on the cluster |
-| Requests spread across pods within ±20 % of the mean | **PENDING** (approval A5); **at risk** | `ops/request_distribution.py` computes it from the pods' own `http_request` events (10 unit tests). Risk: the game server keeps HTTP keep-alive connections to the minotaur Service, and kube-proxy balances per connection. See [Load balancing](#load-balancing) |
+| Requests spread across pods within ±20 % of the mean | **PENDING** (approval A5); **expected to FAIL as deployed today** | `ops/request_distribution.py` computes it from the pods' own `http_request` events (10 unit tests). An offline experiment with the game's unchanged client shows per-connection balancing (kube-proxy) misses ±20 % by far (up to +291 % after a scale-up), while per-request balancing stays within 0.1 %. A prepared, infrastructure-only fix (`ops/nfr04/decide-via-ingress.patch`) waits for approval A5b. See [Load balancing](#load-balancing) |
 | A deploy during 10 running bot games drops zero games and zero requests | **PENDING** (approval A6) | `ops/zero-downtime-test.sh`: 12 games plus a curl loop during `rollout restart`. Games refused at start (close 1013) are counted separately from games dropped mid-game |
 | `kubectl rollout undo` restores the previous model in one command | **PENDING** (approval A7) | `ops/rollback.sh`. The deploy role annotates `change-cause` per revision. `revisionHistoryLimit` 5 |
 | gitleaks finds no plaintext secret; `ansible-vault view` shows the encrypted file | gitleaks: **PASS** (final audit). `ops/leak-check.sh`: **PASS**, 0 hits for the six real `.env` secrets in the tree, history, `ops/out/` and the last Jenkins console logs. Vault: **implemented, tested with dummy values; PENDING** your password (A11) | `ansible/scripts/vault-init.sh` builds `group_vars/all/vault.yml` (AES-256) from `.env`. The round trip, the refusals and "no value printed" were checked in a scratch tree with dummy values |
@@ -109,24 +110,84 @@ It applies the ±20 % criterion unchanged. Changing the client's connection
 handling is a gameplay-service code change and is out of scope without
 approval. Options are listed in the reconciliation document.
 
-**Contingency if A5 measures a spread outside ±20 %.** Nothing here is
-applied; each option needs its own approval after the measurement.
+**Offline measurement (2026-12-11).** `ops/nfr04/balance_sim.py` drives
+the game's own `MinotaurClient` (imported unchanged from
+`game/app/decider.py`) as in the cluster:
 
-1. **Infrastructure only: per-request balancing through ingress-nginx.**
-   - Add an Ingress rule for an internal host (for example `minotaur-lb`)
-     that routes to the `minotaur` Service.
-   - Point `MINOTAUR_URL` in `k8s/game.yaml` at the controller under that
-     host. The game code reads `MINOTAUR_URL` already
-     (`game/app/main.py`), so no code changes.
-   - NGINX balances each request across the Service's endpoints, and new HPA
-     pods get traffic as soon as they are Ready.
-   - **Costs:**
-     - one more hop (expected well under 1 ms; to be measured against the
-       20 ms p95);
-     - the single ingress controller pod is now on the decision path;
-     - anyone who can reach `localhost:8081` could call `/decide` by sending
-       that Host header.
-   - **Rollback:** revert the two manifest lines.
+- 2 clients, one per game pod;
+- 20 games each at 10 ticks/s, with the 50 ms decision deadline;
+- 6 stand-in backends, each counting requests and burning 1 ms.
+
+It compares two balancers:
+
+- **per connection**, a random backend for each new TCP connection, like
+  kube-proxy;
+- **per request**, round robin over keep-alive upstream connections, like
+  ingress-nginx.
+
+The "scale-up" scenario starts with 2 Ready backends and adds 4 after 10 s,
+as the HPA would. The spread is read over the last 10 s, with all 6 Ready.
+Results are in `ops/out/nfr04-sim-20261211/results.jsonl`:
+
+| Balancer | Scenario | Requests per backend (steady window) | Max deviation | ±20 % |
+|---|---|---|---|---|
+| Per connection | 6 from the start | 1010, 1556, 3209, 1979, 1251, 995 | 92.5 % | FAIL |
+| Per connection | 2 → 6 | 1391, 2607, 0, 1, 0, 1 | 291.1 % | FAIL |
+| Per request | 6 from the start | 1666–1667 each | 0.0 % | PASS |
+| Per request | 2 → 6 | 666–667 each | 0.1 % | PASS |
+
+The cause:
+
+- The client reuses its earliest connections first.
+- It opens new ones only when requests overlap.
+- Pods that become Ready after the connections exist receive almost
+  nothing.
+
+So, as deployed today, the live test is **expected to fail NFR-04**. The
+HPA's new pods would also stay idle, which can stop the replica count short
+of 6 (FR-D-14), because average CPU falls as idle pods join. This is a
+prediction from a stand-in, not the live measurement: A5 still decides.
+
+**Contingency (prepared, not applied): per-request balancing through
+ingress-nginx, approval A5b.** Infrastructure only:
+
+- No gameplay, ML or game-server code changes. The game already reads
+  `MINOTAUR_URL` (`game/app/main.py`).
+- The patch is `ops/nfr04/decide-via-ingress.patch`, which adds
+  `k8s/minotaur-lb.yaml`:
+  - Service `minotaur-lb`, type ExternalName →
+    `ingress-nginx-controller.ingress-nginx.svc.cluster.local`;
+  - Ingress `minotaur-decide`: host `minotaur-lb` → Service `minotaur`,
+    `load-balance: round_robin`.
+- `k8s/game.yaml`: `MINOTAUR_URL` changes from `http://minotaur` to
+  `http://minotaur-lb`.
+- `k8s/kustomization.yaml`: lists the new file.
+
+Checks, without touching the cluster:
+
+- `git apply --check` is clean on HEAD.
+- `kubectl kustomize` renders 17 objects.
+- `kubectl apply --dry-run=server` accepts them, including the
+  ingress-nginx admission webhook, which validates the generated nginx
+  configuration.
+
+**Costs:**
+
+- One more hop (expected well under 1 ms; measured by A5 against the 20 ms
+  p95).
+- The single ingress controller pod is now on the decision path. If it is
+  down, decisions fall back to rule-based, but players cannot reach the game
+  then anyway.
+- Anyone who can reach the ingress (`localhost:8081`, the Minikube network)
+  could call `/decide` by sending `Host: minotaur-lb`. `/decide` is
+  stateless.
+- `/health` through `minotaur-lb` also works. `Jenkinsfile.model` keeps
+  verifying through `http://minotaur`, which stays.
+
+**Rollback:** `git revert` of the commit and a redeploy, or `kubectl -n
+minotaur set env deployment/game MINOTAUR_URL=http://minotaur` at once.
+
+Other options:
 2. **Frozen code (game decider), only with an explicit exception.**
    - Give the `httpx2.AsyncClient` in `game/app/decider.py` short-lived or
      no keep-alive connections. Then kube-proxy picks a pod per request.

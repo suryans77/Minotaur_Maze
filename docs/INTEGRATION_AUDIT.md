@@ -26,7 +26,7 @@ in [PHASE4_GATE.md](PHASE4_GATE.md) Phases 4b/4c.
 | Minotaur start | Within 6 cells of the maze centre, ≥ 15 moves from the player | `config/game.yaml` `start_radius`, `mazecore/spawn.py` |
 | ML hunting | Exit prediction plus path prediction: from possible starts before the first sighting, then meeting the player on the predicted path | `mazecore/intercept.py`, `mazecore/track.py` |
 | Escape reveal | The `end` message carries the Minotaur's cell after an escape; the browser draws it behind the result | `game/app/session.py`, `frontend/site/game.js` |
-| Model | `model-p4c-r2`: LightGBM, 27 features, trained on simulated games (build `p4c-r2`, commit `uncommitted`, config hash `711383d1d5237b96`). Not in Git; `minotaur/model/` (ignored) | `features/`, `model/`, `minotaur/` |
+| Model | `model-p4c-r2`: LightGBM, 27 features, trained on simulated games (build `p4c-r2`, commit `uncommitted`, config hash `711383d1d5237b96`). `minotaur/model/` (ignored); an unchanged, checksummed copy is committed in `model/approved/model-p4c-r2/` (`2739263`) for the promote run | `features/`, `model/`, `minotaur/` |
 | Timing | 10 ticks/s, 45 s limit, memory 5 s: unchanged | `config/game.yaml` |
 
 **All subsequent infrastructure and documentation describe this

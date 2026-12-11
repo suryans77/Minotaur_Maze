@@ -3,8 +3,8 @@
 **Status: PROPOSAL. `docs/SRS.md` has not been edited.** Each item below
 states:
 
-- where the implementation, as frozen in `7def85f` plus the uncommitted
-  Phase 5/6 infrastructure, differs from the written SRS;
+- where the implementation, as frozen in `7def85f` plus the Phase 5/6
+  infrastructure (`a0bb8bf`..`2739263`), differs from the written SRS;
 - why it differs;
 - the smallest wording change that would make the SRS true.
 

@@ -15,7 +15,7 @@ local.
 | App | `kubectl -n minotaur get deploy,hpa,pdb,pods` | All Ready. HPA `TARGETS` a percentage, not `<unknown>` |
 | Jenkins | `systemctl is-active jenkins` | `active` |
 | Webhook tunnel | `systemctl is-active ngrok` | `active`. GitHub → Settings → Webhooks → Recent deliveries shows 200 |
-| ELK (if needed) | `docker compose -f docker-compose.elk.yml --env-file .env up -d` **(live)** | Kibana at `localhost:5601` |
+| ELK (if needed) | `docker compose -f docker-compose.elk.yml --env-file .env up -d --force-recreate` **(live)**; `--force-recreate` re-stages Docker Desktop's bind mounts, which go stale after a restart (named volumes are kept) | Kibana at `localhost:5601` |
 
 ## Checks (read only)
 
@@ -26,6 +26,7 @@ kubectl -n minotaur exec deploy/game -- python -c "from mazecore.confighash impo
 kubectl -n minotaur rollout history deployment/minotaur
 ops/watch-scaling.sh 5            # HPA and replicas every 5 s (Ctrl-C)
 ops/rollback.sh minotaur          # history only, without CONFIRM=yes
+ops/verify-model.sh model-p4c-r2  # G1: tag, in-pod model.txt checksum, /health, /api/info, fallbacks, Kibana
 ```
 
 The two `config_hash` values (game and minotaur) must be equal. Otherwise

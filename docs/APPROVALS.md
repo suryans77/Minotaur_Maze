@@ -8,7 +8,7 @@ State when this was written (2026-12-11, read-only checks):
 
 | What | State |
 |---|---|
-| Git | `main` = `origin/main` = `7def85f` (Phase 4). All Phase 4 integration, 5 and 6 work is **uncommitted** in the working tree |
+| Git | A1a and A1b **done** (approved 2026-12-11): seven local commits `a0bb8bf`..`2739263` on `main`, on top of `origin/main` = `7def85f`. **Not pushed** (A1c). Later edits (this file, the gate docs, `ops/verify-model.sh`, `ops/nfr04/`) are uncommitted |
 | Cluster (`minotaur` namespace) | `game:8`, `minotaur:8`, `frontend:8`, 1 replica each; `game-datagen` at 0. Build 8 is commit `70979c7` (Phase 3 rules, `config_hash d68fc1a5a611c6c5`), rule-based Minotaur. No HPA, no PDB, no Secret |
 | Jenkins | Jobs `minotaur-maze` (app) and `minotaur-datagen`. **No `minotaur-model` job.** Last app run #9 (commit `7def85f`) failed at "Production model": the Minikube API was unreachable at the time |
 | ELK | Stopped |
@@ -30,9 +30,10 @@ it.
 ```
  A13 .wslconfig (optional; FIRST if approved: its WSL restart stops everything)
  A11 steps 1-4 vault + Jenkins credential (any time before vault.yml is committed)
- A1a stage approved model copy -> A1b seven commits -> A1c push
+ A1a stage approved model copy (DONE) -> A1b seven commits (DONE) -> A1c push
    -> A2 create minotaur-model job -> A3 promote model-p4c-r2 -> A4 re-run app pipeline
    -> A9 ELK start + dashboards (G1 in Kibana) -> A5 load test (ELK stopped unless A13)
+   -> [A5b NFR-04 fix + A5 again, only if A5 misses +-20 %]
    -> A6 zero-downtime -> A7 rollback -> A8 fallback on Minikube -> A10 gate-test run (G2)
  A11 step 5 commit vault.yml (after the credential) ; A14 site.yml check run ; A12 optional
 ```
@@ -42,6 +43,32 @@ it.
 ---
 
 ## A1. Commit and push the working tree
+
+**Status: (a) and (b) DONE on 2026-12-11; (c) PENDING APPROVAL.**
+
+| Commit | Message | Files |
+|---|---|---|
+| `a0bb8bf` | ci: report-only Trivy scan and build notifications | 3 |
+| `c6ab9be` | model pipeline: promote an approved model unchanged | 5 |
+| `0948c4a` | k8s: HPA, disruption budgets and graceful rollouts | 7 |
+| `6ee6986` | ansible: vault, secrets and jenkins roles; seven-role site.yml | 16 |
+| `50fbac6` | ops: load, zero-downtime, rollback, fallback and clean-rebuild tooling | 12 |
+| `87b2a57` | docs: Phase 4 integration, Phase 5 and 6 gates, operations and demo | 13 |
+| `2739263` | model: approve model-p4c-r2 for promotion | 3 |
+
+Checked after each commit:
+
+- the staged set equalled the group's list exactly;
+- nothing was left staged;
+- every new script is 100755.
+
+Checked after all seven:
+
+- `git status` is clean;
+- `diff --check` is clean;
+- no `vault.yml` and no attribution line;
+- the committed `model.txt` SHA-256 is `fa5c9d9d…`;
+- the 226 frozen files still match, and none is in the seven commits.
 
 Three separate approvals: (a) copy the approved model into the working tree,
 (b) stage and commit, (c) push. Only the files listed are staged; never
@@ -134,7 +161,34 @@ committed only after its Jenkins credential exists (A11, step 5).
 ## A2. Create the `minotaur-model` Jenkins job
 
 - **Purpose.** G1 and G2 need the model pipeline in Jenkins (SRS 6.3).
-- **Command**, either of:
+- **Prepared (2026-12-11).** `ops/out/a2/minotaur-model.config.xml` was
+  rendered from the role's own template (`pipeline-job.xml.j2`) and
+  defaults:
+  - It is valid XML.
+  - Its six parameters equal `Jenkinsfile.model`'s `parameters` block.
+  - Its SCM block (URL, `*/main`, credential `dockerhub-creds`) matches the
+    live `minotaur-maze` job (`ops/out/a2/live-minotaur-maze.config.xml`,
+    read with a GET).
+  - `GET /job/minotaur-model/api/json` returns 404: the job does not exist
+    yet.
+- **Command (fastest; uses the API token already in `.env`, never printed):**
+  ```bash
+  set -a; . ./.env; set +a
+  curl -gsf -u "$JENKINS_USER:$JENKINS_API_TOKEN" -X POST -H 'Content-Type: application/xml' \
+    --data-binary @ops/out/a2/minotaur-model.config.xml 'http://localhost:8080/createItem?name=minotaur-model'
+  curl -gs -o /dev/null -w '%{http_code}\n' -u "$JENKINS_USER:$JENKINS_API_TOKEN" \
+    http://localhost:8080/job/minotaur-model/api/json      # 200
+  ```
+- **The nightly run.** After the job's first build, Jenkins registers the
+  `Jenkinsfile.model` triggers, so a `MODE=train` run from Elasticsearch
+  starts every night at 02:00.
+  - That run **cannot produce or deploy a model**. `trainer` stops before
+    fitting when games were played under rules other than
+    `config/game.yaml` (`model/trainer/train.py`, `rule_mismatches`); the
+    listed `p3-*` runs were. It also stops on fewer than 100 valid games in
+    the 7-day window (`data.py`).
+  - Expect one red nightly build (R12 in `SRS_RECONCILIATION.md`).
+- **Other commands**, either of:
   - Jenkins UI. Go to New Item → Pipeline `minotaur-model`, then Pipeline
     from SCM → Git `https://github.com/suryans77/Minotaur_Maze.git`, branch
     `*/main`, Script Path `Jenkinsfile.model`. Tick "GitHub hook trigger for
@@ -164,7 +218,28 @@ committed only after its Jenkins credential exists (A11, step 5).
   Its version then shows in the game UI and in Kibana (FR-G-14, FR-M-13).
 - **Command.** Jenkins → `minotaur-model` → Build with Parameters:
   `MODE=promote`, `PROMOTE_VERSION=model-p4c-r2`, the rest at their defaults.
-  Or push A1 with the job present.
+  Or, by the API:
+  ```bash
+  curl -gsf -u "$JENKINS_USER:$JENKINS_API_TOKEN" -X POST \
+    'http://localhost:8080/job/minotaur-model/buildWithParameters?MODE=promote&PROMOTE_VERSION=model-p4c-r2'
+  ```
+  Start it only after the app build that the push (A1c) triggers has
+  finished. That build fails at the fun check within minutes. Running both
+  at once would load the CPU during the promote run's latency gate.
+- **Verification afterwards (read-only):** `ops/verify-model.sh model-p4c-r2`
+  checks:
+  - the image tag;
+  - `model.txt` in every Ready pod against `SHA256SUMS`;
+  - `/health` through the Service from a game pod;
+  - `/api/info` through the Ingress;
+  - `config_mismatch` fallbacks;
+  - Kibana events, if ELK is up.
+
+  After A3 alone, the first three checks should pass; the `/api/info`,
+  `config_mismatch` and Kibana checks are expected to fail or be skipped
+  (see below).
+  After A4 and A9, every check should pass. Run against build 8 today, it
+  correctly reports FAIL (rule-based, no model file).
 - **What it does.**
   - Checks `model/approved/model-p4c-r2/SHA256SUMS`.
   - Simulates an evaluation set (no training).
@@ -248,6 +323,51 @@ committed only after its Jenkins credential exists (A11, step 5).
   - Players present at the time see a busier Minotaur service.
 - **Rollback.** None needed. The HPA scales back down after 3 minutes
   (scale-down stabilisation 180 s).
+- **Prediction (offline, 2026-12-11):** NFR-04 is expected to **FAIL** as
+  deployed. The game's unchanged client behind a per-connection balancer
+  gives up to 291 % deviation, and the HPA's new pods stay almost idle
+  ([PHASE5_GATE.md](PHASE5_GATE.md#load-balancing)). The run still decides,
+  and its result is recorded as measured.
+
+## A5b. NFR-04 fix: decisions through ingress-nginx, per request (only if A5 fails NFR-04)
+
+- **Action.** Apply the prepared patch, commit it, and deploy it through
+  the app pipeline. Then re-run A5.
+  ```bash
+  git apply ops/nfr04/decide-via-ingress.patch
+  git add -- k8s/minotaur-lb.yaml k8s/game.yaml k8s/kustomization.yaml
+  git commit -m "k8s: balance minotaur decisions per request through ingress-nginx (NFR-04)"
+  git push origin main      # starts the app pipeline, which applies k8s/
+  CONFIRM=yes ops/load-test.sh
+  ```
+  Faster alternative for the measurement only:
+  `kubectl apply -k k8s/` after `git apply`. A later pipeline run applies
+  the same files, so the two never disagree once the commit is pushed.
+- **What changes.**
+  - The new Service `minotaur-lb` (ExternalName) points at the ingress
+    controller.
+  - The new Ingress `minotaur-decide` (host `minotaur-lb`, round robin)
+    routes to the `minotaur` Service.
+  - `game`'s `MINOTAUR_URL` changes to `http://minotaur-lb`, which rolls the
+    game pods; games in progress finish on the old pods (60 s drain).
+  - No gameplay, ML or game-server code changes.
+- **Checked offline.**
+  - `git apply --check` is clean.
+  - `kubectl kustomize` renders 17 objects.
+  - The server-side dry run passes, including the ingress-nginx admission
+    webhook (an nginx config test).
+- **Expected result.** Every Ready minotaur pod within ±20 %; offline,
+  per-request balancing gives ≤ 0.1 %. p95 is still measured in the minotaur
+  pods, and the extra hop adds well under 1 ms of round trip.
+- **Risks.**
+  - The ingress controller pod is on the decision path. If it is down,
+    decisions fall back to rule-based (and players cannot reach the game
+    either).
+  - `/decide` becomes reachable through the ingress with
+    `Host: minotaur-lb`. It is stateless.
+- **Rollback.** At once:
+  `kubectl -n minotaur set env deployment/game MINOTAUR_URL=http://minotaur`.
+  Durably: `git revert` the commit and push.
 
 ## A6. Zero-downtime rollout under play (NFR-05, CR-16)
 
@@ -269,6 +389,16 @@ committed only after its Jenkins credential exists (A11, step 5).
 - **Expected effect.** minotaur returns to the previous revision, for
   example `model-p4c-r2` → the previous image. The script prints the model
   version the Service answers with.
+- **Which revision is "previous".**
+  - After A4, the previous minotaur revision is A3's
+    `minotaur:model-p4c-r2`. A4's image carries the same model forward, so
+    undo changes the image tag but not the model label.
+  - To *see* the model change, run A7 right after A3 instead. Undo returns
+    to build 8 (`rule-based`, shown by `ops/verify-model.sh`), and a second
+    undo returns to `model-p4c-r2`.
+
+  Both are one command each. The second option is the clearer evidence for
+  "restores the previous model".
 - **Rollback of the rollback.** Run it again (undo of an undo).
 
 ## A8. G6 fallback on Minikube (FR-M-22, NFR-06)
@@ -290,9 +420,23 @@ committed only after its Jenkins credential exists (A11, step 5).
 
 - **Command.**
   ```bash
-  docker compose -f docker-compose.elk.yml --env-file .env up -d
+  docker compose -f docker-compose.elk.yml --env-file .env up -d --force-recreate
   ansible-playbook -i ansible/inventory/hosts.yml ansible/elk.yml
+  # read-only checks
+  python3 elk/kibana/check_kibana.py          # every saved object in Git is in Kibana, unchanged, no duplicates
+  elk/verify-events.sh 1h                     # event types arriving
+  ops/verify-model.sh model-p4c-r2 1h         # model version in Kibana (after a game is played)
   ```
+- **Why `--force-recreate`.** On 2026-12-06 the existing `minotaur-logstash`
+  container could not start: Docker Desktop's staged bind mount for
+  `logstash.yml` had gone stale ("not a directory"), although the file
+  exists. Recreating the containers re-stages the mounts. The data is in the
+  named volume `minotaur-elk-esdata`, which is kept. Elasticsearch's last
+  exit (137) was a stop timeout during a normal shutdown, not an
+  out-of-memory kill (`OOMKilled=false`).
+- **Memory.** 4.5 GiB is available today in the 7.4 GiB VM. ELK takes about
+  3.3 GiB, so without A13, do not run a Jenkins build or the load test while
+  ELK is up.
 - **Expected effect.** The `elk` role sets up the Elasticsearch side
   (lifecycle policy, templates, users), then imports the four dashboards and
   the three alert rules, each created or updated by ID (idempotent). The
@@ -474,6 +618,19 @@ Rollback: delete the credentials.
     that needs their output may stop the run early. That stop is a
     limitation of check mode, not a defect.
   - Nothing is installed, applied or restarted.
+- **Verified read-only (2026-12-11, against `ansible-doc` for ansible-core
+  2.20.1).** Every module the roles use either supports check mode or is
+  skipped by it:
+  - `uri`, `tempfile` and `wait_for` have no check-mode support, so they are
+    skipped;
+  - `command` and `shell` are skipped unless they use `creates`/`removes`;
+  - `template`, `file`, `user` and `systemd_service` only report a would-be
+    change;
+  - `assert`, `debug`, `set_fact`, `stat` and `find` only read.
+
+  No task sets `check_mode: false`. The two templates that carry secrets
+  (`ngrok.env.j2`, `elk.env.j2`) have `no_log: true`, so `--diff` cannot
+  print them.
 - **Risk.** Low: read-only. `-K` caches sudo for the session.
 - **Rollback.** None needed.
 - **A real run** (without `--check`) re-applies the cluster settings, the

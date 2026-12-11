@@ -1119,3 +1119,28 @@ exist:
 
 `model-p4c-r2` appears there from its first deployed decision. ELK is
 stopped today, so this is pending approval A9.
+
+### Delivery state (2026-12-11, later)
+
+- **Committed, not pushed.**
+  - The approved model is in `model/approved/model-p4c-r2/` (commit
+    `2739263`): `model.txt` SHA-256 `fa5c9d9d…`, `metadata.json`
+    `c9a09df8…`, both equal to `minotaur/model/`.
+  - The pipeline, k8s, Ansible, ops and docs work is in `a0bb8bf`..`87b2a57`.
+  - The push is approval A1c.
+- **Model job prepared.** `ops/out/a2/minotaur-model.config.xml` is
+  rendered from the `jenkins` role's template. Its parameters equal
+  `Jenkinsfile.model`'s.
+  - The job does not exist yet (HTTP 404). Creating it is approval A2.
+  - The job's nightly `MODE=train` cannot produce a model: the trainer
+    refuses data recorded under other rules before fitting.
+- **G1 check.** `ops/verify-model.sh model-p4c-r2` checks, read-only:
+  - the image tag;
+  - `model.txt` inside every Ready pod against `SHA256SUMS`;
+  - `/health` through the Service;
+  - `/api/info` through the Ingress;
+  - `config_mismatch` fallbacks;
+  - Kibana events.
+
+  Against the running build 8 it reports FAIL, as it should (rule-based,
+  no model file). G1 is **PENDING APPROVAL** (A1c, A2, A3, A4, A9).
