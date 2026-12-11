@@ -1,9 +1,16 @@
-# Deploy one model build to the cluster (SRS 6.3 step 5, FR-M-13): only the
-# minotaur Deployment changes, to <dockerhub_namespace>/minotaur:model-<N>.
-# Called by Jenkinsfile.model after every gate passed and the image is pushed:
+# Deploy one model image to the cluster (SRS 6.3 step 5, FR-M-13): only the
+# minotaur Deployment changes.
+#
+# A model trained by build <N> of Jenkinsfile.model:
 #
 #   ansible-playbook -i ansible/inventory/hosts.yml ansible/deploy-model.yml \
 #     -e model_build=<N> -e dockerhub_namespace=<name> -e git_commit=<sha>
+#
+# An approved model promoted unchanged (Jenkinsfile.model MODE=promote), whose
+# tag is its own model_version, e.g. model-p4c-r2:
+#
+#   ansible-playbook -i ansible/inventory/hosts.yml ansible/deploy-model.yml \
+#     -e model_tag=model-p4c-r2 -e model_build=<N> -e dockerhub_namespace=<name> -e git_commit=<sha>
 #
 # Rollback (FR-M-15): kubectl -n minotaur rollout undo deployment/minotaur
 # Needs no sudo password.
@@ -12,7 +19,8 @@
   gather_facts: true
   gather_subset: [min]
   vars:
-    deploy_model_image: "{{ dockerhub_namespace }}/minotaur:model-{{ model_build }}"
+    deploy_model_tag: "{{ model_tag | default('model-' ~ (model_build | default('') | string)) }}"
+    deploy_model_image: "{{ dockerhub_namespace }}/minotaur:{{ deploy_model_tag }}"
   tasks:
     - name: Roll out the model
       ansible.builtin.import_role:

@@ -1,7 +1,10 @@
 # Deploy a model image (SRS 6.3 step 5, FR-M-13, FR-M-15): roll the minotaur
-# Deployment to <dockerhub_namespace>/minotaur:model-<model_build>, a model
-# that passed every gate in Jenkinsfile.model. Only the minotaur Deployment
-# changes; game and frontend keep running.
+# Deployment to <dockerhub_namespace>/minotaur:<deploy_model_tag>, a model
+# that passed every gate in Jenkinsfile.model. The tag is model-<model_build>
+# for a trained model, or an approved model's own version (MODE=promote, e.g.
+# model-p4c-r2), passed as -e model_tag. Only the minotaur Deployment
+# changes; game and frontend keep running. The HPA keeps owning the replica
+# count (k8s/hpa.yaml): `set image` changes the pod template only.
 #
 # The rollout is a RollingUpdate with maxUnavailable 0 and readiness on
 # /health (k8s/minotaur.yaml, FR-D-16/17): a model that does not load never
@@ -20,10 +23,13 @@
       - (model_build | default('') | string) is match('^[0-9]+$')
       - dockerhub_namespace | default('') is match('^[a-z0-9]+([._-][a-z0-9]+)*$')
       - (git_commit | default('') | string) is match('^[0-9a-f]{7,40}$')
+      # model-<build>, or an approved model's own version (model-p4c-r2).
+      - deploy_model_tag is match('^model-[A-Za-z0-9][A-Za-z0-9.-]{0,100}$')
     fail_msg: >-
       Need -e model_build=<Jenkins build number of the model pipeline> (digits only, got
-      '{{ model_build | default('') }}'), -e dockerhub_namespace=<Docker Hub account> and
-      -e git_commit=<commit>. The tag is always model-<build>, never `latest`.
+      '{{ model_build | default('') }}'), -e dockerhub_namespace=<Docker Hub account>,
+      -e git_commit=<commit>, and optionally -e model_tag=model-<version> (got
+      '{{ deploy_model_tag | default('') }}'). Never `latest`.
     quiet: true
 
 - name: Refresh the Jenkins kubeconfig
@@ -42,7 +48,7 @@
 - name: Record why this revision exists (shown by kubectl rollout history)
   ansible.builtin.command:
     argv: ["{{ kubectl_bin }}", --namespace, "{{ app_namespace }}", annotate, deployment/minotaur, --overwrite,
-           "kubernetes.io/change-cause=model-{{ model_build }}: model pipeline build {{ model_build }}, commit {{ git_commit[:12] }}"]
+           "kubernetes.io/change-cause={{ deploy_model_tag }}: model pipeline build {{ model_build }}, commit {{ git_commit[:12] }}"]
   changed_when: true
 
 - name: Roll out the model image

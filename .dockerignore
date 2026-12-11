@@ -24,4 +24,6 @@
 **/Dockerfile
 # Trainer outputs: datasets and candidate models never enter a build context.
 model/artifacts
+# Approved models are read from the checkout by Jenkinsfile.model, never from a build context.
+model/approved
 frontend/maze-viewer

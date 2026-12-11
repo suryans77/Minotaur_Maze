@@ -1,13 +1,28 @@
 // Minotaur Maze model pipeline (SRS 6.3, FR-M-13 to FR-M-15).
 //
-//   fetch data from Elasticsearch -> train -> gates (quality, fun, latency)
-//     -> build minotaur:model-<build> -> push -> Ansible deploy -> verify
-//     -> model_deployed event
+//   MODE=train (default; every push under model/ or features/, and 02:00):
+//     data -> train -> gates (quality, fun, latency) -> verdict
+//       -> build minotaur:model-<build> -> scan -> push -> Ansible deploy
+//       -> verify -> model_deployed event
+//
+//   MODE=promote (a push that adds or changes model/approved/<version>/, or
+//   by hand with PROMOTE_VERSION):
+//     the approved model, checked byte for byte against its SHA256SUMS
+//       -> the same gates and verdict -> build minotaur:<version> -> scan
+//       -> push -> deploy -> verify -> model_deployed
+//     Nothing is trained: the model file baked into the image is exactly the
+//     approved file (checked again inside the built image). Its version is
+//     its own model_version (e.g. model-p4c-r2), which is also the image tag,
+//     so the game UI label and the tag agree (FR-G-14). Its gates are
+//     re-measured here, on games simulated under config/game.yaml; a model
+//     that fails any gate is refused exactly like a trained one.
 //
 // Set it up as a third Pipeline job ("minotaur-model") on the same
 // repository with Script Path `Jenkinsfile.model`. Credentials, the same
 // ones the other jobs use: `elastic-password` (Secret text) and
-// `dockerhub-creds` (username + access token).
+// `dockerhub-creds` (username + access token); `ansible-vault-password`
+// (Secret file) once ansible/group_vars/all/vault.yml exists (FR-D-21);
+// optionally `notify-telegram-token` / `notify-telegram-chat`.
 //
 // Runs (FR-M-14): on a push that changes model/ or features/ (the GitHub
 // webhook starts every job; a push that changes neither ends at once as
@@ -16,13 +31,47 @@
 // Nothing is pushed or deployed unless every gate passes (SRS 4.4). A failed
 // gate fails the build in the "Gate verdict" stage with each gate's measured
 // value and reason in the log, and the model_trained event records them in
-// Elasticsearch. The image tag is model-<build>, never `latest`, so a deploy
-// always rolls out, and `kubectl -n minotaur rollout undo deployment/minotaur`
-// returns to the previous image (FR-M-15).
+// Elasticsearch. Image tags are model-<build> or the approved version, never
+// `latest`, so a deploy always rolls out, and
+// `kubectl -n minotaur rollout undo deployment/minotaur` returns to the
+// previous image (FR-M-15).
 //
 // GATE_TEST trains a controlled candidate (model/trainer: GATE_TESTS) that is
 // never published whatever its gates say: it demonstrates a blocked build
 // without manufacturing a failed real one. DRY_RUN stops after the verdict.
+//
+// DATA_SOURCE (MODE=train): `elasticsearch` reads the verified dataset runs
+// listed in model/config.yaml (SRS 6.3 step 1). `simulate` plays the training
+// games in process under config/game.yaml (`trainer simulate`, the command
+// the Phase 4b/4c models were trained with). Note: the dataset runs in
+// model/config.yaml were recorded under the Phase 2/3 rules and maze, which
+// `trainer train` refuses for today's rules; see docs/PHASE4_GATE.md.
+
+// Runs an ansible-playbook command line, with the vault password once the
+// encrypted vault file exists (FR-D-21). See Jenkinsfile.
+def runAnsible(String args) {
+    if (fileExists('ansible/group_vars/all/vault.yml')) {
+        withCredentials([file(credentialsId: 'ansible-vault-password', variable: 'VAULT_PASSWORD_FILE')]) {
+            sh "ansible-playbook --vault-password-file \"\$VAULT_PASSWORD_FILE\" ${args}"
+        }
+    } else {
+        sh "ansible-playbook ${args}"
+    }
+}
+
+// Build notification (SRS 6.2 step 13): log and notification.json always,
+// Telegram only if both optional credentials exist.
+def notifyResult(String summaryFile) {
+    def result = currentBuild.currentResult
+    try {
+        withCredentials([string(credentialsId: 'notify-telegram-token', variable: 'TELEGRAM_TOKEN'),
+                         string(credentialsId: 'notify-telegram-chat', variable: 'TELEGRAM_CHAT')]) {
+            sh "bash ci/notify.sh '${result}' '${summaryFile}'"
+        }
+    } catch (err) {
+        sh "bash ci/notify.sh '${result}' '${summaryFile}' || true"
+    }
+}
 
 pipeline {
     agent any
@@ -33,10 +82,16 @@ pipeline {
     }
 
     parameters {
+        choice(name: 'MODE', choices: ['train', 'promote'],
+               description: 'train: train and gate a new model (SRS 6.3). promote: gate and deploy, unchanged, the approved model in model/approved/<PROMOTE_VERSION>/')
+        string(name: 'PROMOTE_VERSION', defaultValue: '',
+               description: 'MODE=promote: the approved model version, a directory under model/approved/ (e.g. model-p4c-r2)')
+        choice(name: 'DATA_SOURCE', choices: ['elasticsearch', 'simulate'],
+               description: 'MODE=train: training data from Elasticsearch dataset runs, or simulated under config/game.yaml (trainer simulate). MODE=promote always evaluates on simulated games')
         choice(name: 'GATE_TEST', choices: ['none', 'untrained'],
-               description: 'Train a controlled gate-test candidate instead (never published)')
+               description: 'MODE=train: train a controlled gate-test candidate instead (never published)')
         booleanParam(name: 'DRY_RUN', defaultValue: false,
-                     description: 'Fetch, train and run every gate, but never push or deploy')
+                     description: 'Run every gate, but never push or deploy')
         string(name: 'ES_URL', defaultValue: 'http://host.docker.internal:9200',
                description: 'Elasticsearch as seen from a container')
     }
@@ -54,8 +109,8 @@ pipeline {
         DOCKERHUB_CREDENTIALS_ID = 'dockerhub-creds'
         NAMESPACE                = 'minotaur'
 
-        MODEL_TAG       = "model-${env.BUILD_NUMBER}"
-        MINOTAUR_IMAGE  = "${DOCKERHUB_NAMESPACE}/minotaur:model-${env.BUILD_NUMBER}"
+        // MODEL_TAG and MINOTAUR_IMAGE are set in Checkout: model-<build>, or
+        // the approved model's own version when promoting.
         // Local only, never pushed.
         TRAINER_IMAGE   = "minotaur-trainer:${env.BUILD_NUMBER}"
         CANDIDATE_IMAGE = "minotaur-candidate:${env.BUILD_NUMBER}"
@@ -77,22 +132,54 @@ pipeline {
                     def scmVars = checkout scm
                     env.GIT_COMMIT = scmVars.GIT_COMMIT
                     env.RUN_PIPELINE = 'true'
+                    env.RUN_MODE = params.MODE ?: 'train'
+                    env.APPROVED_VERSION = (params.PROMOTE_VERSION ?: '').trim()
                     // FR-M-14: a push runs the pipeline only if it changed model/ or features/.
                     def pushed = !currentBuild.getBuildCauses('com.cloudbees.jenkins.GitHubPushCause').isEmpty()
                     if (pushed) {
                         env.PREVIOUS = scmVars.GIT_PREVIOUS_SUCCESSFUL_COMMIT ?: ''
+                        // Approved models this push added or changed: promote, never train.
+                        def approved = sh(returnStdout: true, script: '''
+                            [ -z "$PREVIOUS" ] && exit 0
+                            git diff --name-only --diff-filter=AM "$PREVIOUS" "$GIT_COMMIT" -- model/approved/ \
+                              | cut -d/ -f3 | sort -u
+                        ''').trim()
                         def changed = sh(returnStatus: true, script: '''
                             [ -z "$PREVIOUS" ] && exit 0      # no earlier successful run: run
                             git diff --name-only "$PREVIOUS" "$GIT_COMMIT" -- model/ features/ | grep -q .
                         ''') == 0
-                        if (!changed) {
+                        if (approved) {
+                            def versions = approved.split('\n') as List
+                            if (versions.size() != 1) {
+                                error("This push changes ${versions.size()} approved models (${versions.join(', ')}); promote one at a time.")
+                            }
+                            env.RUN_MODE = 'promote'
+                            env.APPROVED_VERSION = versions[0]
+                        } else if (!changed) {
                             env.RUN_PIPELINE = 'false'
                             currentBuild.result = 'NOT_BUILT'
                             echo 'This push changed nothing under model/ or features/: no model build.'
+                        } else {
+                            env.RUN_MODE = 'train'
                         }
                     }
+                    if (env.RUN_MODE == 'promote') {
+                        if (!(env.APPROVED_VERSION ==~ /^model-[A-Za-z0-9][A-Za-z0-9.-]{0,100}$/)) {
+                            error("MODE=promote needs PROMOTE_VERSION, a directory under model/approved/ named model-<version> (got '${env.APPROVED_VERSION}').")
+                        }
+                        if (params.GATE_TEST != 'none') {
+                            error('GATE_TEST applies to MODE=train only.')
+                        }
+                        env.MODEL_TAG = env.APPROVED_VERSION
+                    } else {
+                        env.MODEL_TAG = "model-${env.BUILD_NUMBER}"
+                    }
+                    env.MINOTAUR_IMAGE = "${env.DOCKERHUB_NAMESPACE}/minotaur:${env.MODEL_TAG}"
+                    currentBuild.description = "${env.RUN_MODE} ${env.MODEL_TAG}" +
+                        (params.GATE_TEST != 'none' ? " (gate test ${params.GATE_TEST})" : '') +
+                        (params.DRY_RUN ? ' (dry run)' : '')
                 }
-                echo "Model build ${env.MODEL_TAG} of commit ${env.GIT_COMMIT}"
+                echo "Model build ${env.MODEL_TAG} (${env.RUN_MODE}) of commit ${env.GIT_COMMIT}"
             }
         }
 
@@ -110,24 +197,45 @@ pipeline {
 
         // SRS 6.3 step 1, FR-M-06/07: step events of verified bot games in the
         // configured window, purposeful styles split by game, aimless kept out.
-        stage('Fetch data') {
+        // Or games simulated under config/game.yaml: always for MODE=promote
+        // (an evaluation set, nothing is trained on it), and for MODE=train
+        // with DATA_SOURCE=simulate.
+        stage('Data') {
             when { environment name: 'RUN_PIPELINE', value: 'true' }
             steps {
-                withCredentials([string(credentialsId: 'elastic-password', variable: 'ELASTIC_PASSWORD')]) {
-                    sh '''
-                        set -eu
-                        docker run --rm --user "$(id -u):$(id -g)" \
-                          -v "$WORKSPACE/datasets/runs:/opt/minotaur/datasets/runs:ro" \
-                          -v "$WORKSPACE/$ART:/out" \
-                          -e ELASTIC_PASSWORD -e ES_URL="$ES_URL" \
-                          "$TRAINER_IMAGE" fetch --out /out/dataset.json.gz
-                    '''
+                script {
+                    if (env.RUN_MODE == 'train' && params.DATA_SOURCE == 'elasticsearch') {
+                        withCredentials([string(credentialsId: 'elastic-password', variable: 'ELASTIC_PASSWORD')]) {
+                            sh '''
+                                set -eu
+                                docker run --rm --user "$(id -u):$(id -g)" \
+                                  -v "$WORKSPACE/datasets/runs:/opt/minotaur/datasets/runs:ro" \
+                                  -v "$WORKSPACE/$ART:/out" \
+                                  -e ELASTIC_PASSWORD -e ES_URL="$ES_URL" \
+                                  "$TRAINER_IMAGE" fetch --out /out/dataset.json.gz
+                            '''
+                        }
+                    } else {
+                        echo(env.RUN_MODE == 'promote'
+                             ? 'Evaluation set for the gates: games simulated under config/game.yaml'
+                             : 'Training data: games simulated under config/game.yaml (DATA_SOURCE=simulate)')
+                        sh '''
+                            set -eu
+                            docker run --rm --user "$(id -u):$(id -g)" -v "$WORKSPACE/$ART:/out" "$TRAINER_IMAGE" \
+                              simulate --out /out/dataset.json.gz
+                        '''
+                    }
                 }
             }
         }
 
         stage('Train') {
-            when { environment name: 'RUN_PIPELINE', value: 'true' }
+            when {
+                allOf {
+                    environment name: 'RUN_PIPELINE', value: 'true'
+                    environment name: 'RUN_MODE', value: 'train'
+                }
+            }
             steps {
                 sh '''
                     set -eu
@@ -136,6 +244,40 @@ pipeline {
                     docker run --rm --user "$(id -u):$(id -g)" -v "$WORKSPACE/$ART:/out" "$TRAINER_IMAGE" \
                       train --dataset /out/dataset.json.gz --out /out/model \
                       --build "$BUILD_NUMBER" --commit "$GIT_COMMIT" $gate_test
+                '''
+            }
+        }
+
+        // MODE=promote: the approved files, byte for byte (SHA256SUMS), with a
+        // model_version equal to the directory name, and never a gate-test
+        // candidate. The gates below write their results into this copy's
+        // metadata; model/approved/ itself is never changed.
+        stage('Approved model') {
+            when {
+                allOf {
+                    environment name: 'RUN_PIPELINE', value: 'true'
+                    environment name: 'RUN_MODE', value: 'promote'
+                }
+            }
+            steps {
+                sh '''
+                    set -eu
+                    src="model/approved/$APPROVED_VERSION"
+                    [ -f "$src/SHA256SUMS" ] || { echo "no approved model at $src (model.txt, metadata.json, SHA256SUMS)"; exit 1; }
+                    ( cd "$src" && sha256sum --check --strict SHA256SUMS )
+                    mkdir -p "$ART/model"
+                    cp "$src/model.txt" "$src/metadata.json" "$ART/model/"
+                    sha256sum "$ART/model/model.txt" | cut -c1-64 > "$ART/approved-model.sha256"
+                    python3 - "$ART/model/metadata.json" "$APPROVED_VERSION" <<'EOF'
+import json, sys
+meta, version = json.load(open(sys.argv[1])), sys.argv[2]
+if meta.get("model_version") != version:
+    sys.exit(f"metadata model_version {meta.get('model_version')!r} is not {version!r}")
+if meta.get("gate_test"):
+    sys.exit(f"{version} is a gate-test candidate: never published")
+print(f"approved {version}: trained {meta.get('trained_at')}, build {meta.get('build')}, "
+      f"feature schema {meta.get('features', {}).get('schema')}")
+EOF
                 '''
             }
         }
@@ -209,13 +351,18 @@ pipeline {
             when { environment name: 'RUN_PIPELINE', value: 'true' }
             steps {
                 // Exit 1 unless quality, fun and latency all passed (and never
-                // for a GATE_TEST candidate): nothing below runs.
-                sh 'docker run --rm -v "$WORKSPACE/$ART:/out:ro" "$TRAINER_IMAGE" verdict --model /out/model'
+                // for a GATE_TEST candidate): nothing below runs. The lines are
+                // kept for the notification.
+                sh '''#!/bin/bash
+                    set -o pipefail
+                    docker run --rm -v "$WORKSPACE/$ART:/out:ro" "$TRAINER_IMAGE" verdict --model /out/model \
+                      | tee "$ART/verdict.txt"
+                '''
             }
         }
 
         // The image that was load-tested, rebuilt with the final metadata (only
-        // the minotaur/model/ layer differs), tagged model-<build> (FR-M-13).
+        // the minotaur/model/ layer differs), tagged with MODEL_TAG (FR-M-13).
         stage('Build image') {
             when {
                 allOf {
@@ -232,7 +379,32 @@ pipeline {
                     docker run --rm --entrypoint python "$MINOTAUR_IMAGE" -c \
                       "import json; m = json.load(open('/opt/minotaur/model/metadata.json')); \
                        assert m['model_version'] == '$MODEL_TAG', m['model_version']; print('baked in:', m['model_version'])"
+                    # The model file in the image is the one that passed the gates
+                    # (for MODE=promote: the approved file, byte for byte).
+                    want=$(sha256sum "$ART/model/model.txt" | cut -c1-64)
+                    got=$(docker run --rm --entrypoint sha256sum "$MINOTAUR_IMAGE" /opt/minotaur/model/model.txt | cut -c1-64)
+                    [ "$want" = "$got" ] || { echo "model.txt in the image ($got) is not the gated file ($want)"; exit 1; }
+                    if [ -f "$ART/approved-model.sha256" ]; then
+                        [ "$got" = "$(cat "$ART/approved-model.sha256")" ] \
+                          || { echo "model.txt in the image is not the approved file"; exit 1; }
+                        echo "model.txt in the image is the approved $APPROVED_VERSION file: $got"
+                    fi
                 '''
+            }
+        }
+
+        // SRS 6.2 step 9 / NFR-08, as in the app pipeline: report only.
+        stage('Image scan') {
+            when {
+                allOf {
+                    environment name: 'RUN_PIPELINE', value: 'true'
+                    expression { !params.DRY_RUN }
+                }
+            }
+            steps {
+                catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {
+                    sh 'bash ci/trivy-scan.sh "$ART/trivy" image "$MINOTAUR_IMAGE"'
+                }
             }
         }
 
@@ -268,17 +440,23 @@ pipeline {
                 }
             }
             steps {
-                sh '''
-                    ansible-playbook -i ansible/inventory/hosts.yml ansible/deploy-model.yml \
-                      -e model_build="$BUILD_NUMBER" \
-                      -e dockerhub_namespace="$DOCKERHUB_NAMESPACE" \
-                      -e git_commit="$GIT_COMMIT"
-                '''
+                script {
+                    runAnsible('-i ansible/inventory/hosts.yml ansible/deploy-model.yml ' +
+                               '-e model_build="$BUILD_NUMBER" -e model_tag="$MODEL_TAG" ' +
+                               '-e dockerhub_namespace="$DOCKERHUB_NAMESPACE" -e git_commit="$GIT_COMMIT"')
+                }
             }
         }
 
-        // The game server reports the model its decisions come from (api/info,
-        // shown in the game UI, FR-G-14) once it has asked the new pods.
+        // 1. Through the minotaur Service, as the game calls it: every answer
+        //    comes from MODEL_TAG once the rollout's old pods are gone.
+        // 2. The game server reports the model its decisions come from
+        //    (api/info, shown in the game UI, FR-G-14). That needs the game and
+        //    the model image to share one gameplay configuration (config_hash,
+        //    SRS Appendix D). If the running game build has another one, every
+        //    decision falls back (config_mismatch) until the app pipeline
+        //    deploys a game build with this configuration; the build is then
+        //    UNSTABLE with that explanation, not FAILED: the model is deployed.
         stage('Verify') {
             when {
                 allOf {
@@ -287,20 +465,55 @@ pipeline {
                 }
             }
             steps {
-                sh '''
-                    set +x
-                    for attempt in $(seq 1 45); do
-                        info=$(curl -fsS --max-time 5 "${APP_URL}api/info" 2>/dev/null || true)
-                        if printf '%s' "$info" | grep -qF "\\"model_version\\":\\"$MODEL_TAG\\""; then
-                            echo "The game reports $MODEL_TAG (attempt $attempt): $info"
-                            exit 0
-                        fi
-                        sleep 2
-                    done
-                    echo "The game does not report $MODEL_TAG after 90 s: ${info:-(no answer)}"
-                    echo "Roll back with: kubectl -n $NAMESPACE rollout undo deployment/minotaur"
-                    exit 1
-                '''
+                script {
+                    sh '''
+                        set +x
+                        probe='import json, sys, urllib.request
+url = sys.argv[1]
+print(json.load(urllib.request.urlopen(url, timeout=3))[sys.argv[2]])'
+                        ok=0
+                        for attempt in $(seq 1 60); do
+                            seen=""
+                            for i in $(seq 1 10); do
+                                seen="$seen $(kubectl -n "$NAMESPACE" exec deploy/game -- python -c "$probe" http://minotaur/health model_version 2>/dev/null)"
+                            done
+                            if [ -z "$(printf '%s\n' $seen | grep -vxF "$MODEL_TAG")" ] && [ -n "$(printf '%s' "$seen" | tr -d ' ')" ]; then
+                                ok=1; break
+                            fi
+                            sleep 2
+                        done
+                        [ "$ok" = 1 ] || { echo "the minotaur Service still answers with:$seen"; exit 1; }
+                        echo "The minotaur Service answers with $MODEL_TAG (10 of 10 requests)"
+                    '''
+                    def gameHash = sh(returnStdout: true, script: '''
+                        kubectl -n "$NAMESPACE" exec deploy/game -- python -c \
+                          "from mazecore.confighash import config_hash; print(config_hash())"
+                    ''').trim()
+                    def modelHash = sh(returnStdout: true, script: '''
+                        kubectl -n "$NAMESPACE" exec deploy/game -- python -c \
+                          "import json, urllib.request; print(json.load(urllib.request.urlopen('http://minotaur/health', timeout=3))['config_hash'])"
+                    ''').trim()
+                    if (gameHash != modelHash) {
+                        unstable("The running game build has gameplay configuration ${gameHash}, the model image ${modelHash}: " +
+                                 "decisions fall back (config_mismatch) until the app pipeline deploys a game build with " +
+                                 "this configuration. The game UI then shows ${env.MODEL_TAG}.")
+                    } else {
+                        sh '''
+                            set +x
+                            for attempt in $(seq 1 45); do
+                                info=$(curl -fsS --max-time 5 "${APP_URL}api/info" 2>/dev/null || true)
+                                if printf '%s' "$info" | grep -qF "\\"model_version\\":\\"$MODEL_TAG\\""; then
+                                    echo "The game reports $MODEL_TAG (attempt $attempt): $info"
+                                    exit 0
+                                fi
+                                sleep 2
+                            done
+                            echo "The game does not report $MODEL_TAG after 90 s: ${info:-(no answer)}"
+                            echo "Roll back with: kubectl -n $NAMESPACE rollout undo deployment/minotaur"
+                            exit 1
+                        '''
+                    }
+                }
                 // Deploy marker (SRS 6.3 step 5, Appendix B). Best effort, like app_deployed.
                 catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE') {
                     sh '''
@@ -332,6 +545,7 @@ pipeline {
                     '''
                     archiveArtifacts artifacts: "${env.ART}/model/**", allowEmptyArchive: true, fingerprint: true
                 }
+                archiveArtifacts artifacts: "${env.ART}/trivy/**, ${env.ART}/verdict.txt", allowEmptyArchive: true
                 withEnv(["RUN_RESULT=${currentBuild.currentResult}",
                          "RUN_DURATION_MS=${currentBuild.duration}",
                          "RUN_COMMIT=${env.GIT_COMMIT ?: 'unknown'}"]) {
@@ -345,15 +559,32 @@ pipeline {
                           && echo "pipeline_run: $RUN_RESULT" \
                           || echo "pipeline_run not recorded (is ELK running?)"
                     '''
+                    // The notification: what was deployed, or which gate refused
+                    // the model and its measured values (the verdict lines).
+                    sh '''
+                        mkdir -p notify
+                        {
+                            echo "Model ${MODEL_TAG:-?} (${RUN_MODE:-?}) result $RUN_RESULT."
+                            if [ -f "${ART:-x}/verdict.txt" ]; then cat "$ART/verdict.txt"; fi
+                            if [ "$RUN_RESULT" = SUCCESS ] || [ "$RUN_RESULT" = UNSTABLE ]; then
+                                [ -f "${ART:-x}/model_deployed.json" ] && echo "Deployed ${MINOTAUR_IMAGE:-?}."
+                            fi
+                        } > notify/summary.txt
+                    '''
+                }
+                if (env.RUN_PIPELINE == 'true') {
+                    notifyResult('notify/summary.txt')
+                    archiveArtifacts artifacts: 'notify/**', allowEmptyArchive: true
                 }
             }
         }
         cleanup {
             sh '''
                 docker rm -f "$CANDIDATE_NAME" >/dev/null 2>&1 || true
-                docker image rm "$CANDIDATE_IMAGE" "$MINOTAUR_IMAGE" "$TRAINER_IMAGE" >/dev/null 2>&1 || true
+                docker image rm "$CANDIDATE_IMAGE" "$TRAINER_IMAGE" >/dev/null 2>&1 || true
+                [ -n "${MINOTAUR_IMAGE:-}" ] && docker image rm "$MINOTAUR_IMAGE" >/dev/null 2>&1 || true
                 rm -f minotaur/model/model.txt minotaur/model/metadata.json
-                rm -rf "$ART/dataset.json.gz" "$ART/requests.jsonl"
+                rm -rf "$ART/dataset.json.gz" "$ART/requests.jsonl" notify
             '''
         }
     }
