@@ -5,14 +5,25 @@
 # Tags: elk_es (lifecycle, templates, existing indices), elk_kibana (saved
 # objects), elk_alerts (connector and rules).
 
+# Phase 5 (FR-D-09): from the vault when it is loaded; otherwise, as before,
+# ELASTIC_PASSWORD from the environment or the repository's .env.
 - name: Read the elastic password
   tags: [always]
   no_log: true
   ansible.builtin.set_fact:
     elk_password: >-
-      {{ lookup('ansible.builtin.env', 'ELASTIC_PASSWORD')
+      {{ vault_elastic_password | default('', true)
+         or lookup('ansible.builtin.env', 'ELASTIC_PASSWORD')
          or (lookup('ansible.builtin.file', elk_env_file, errors='ignore') | default('', true)
              | regex_search('(?m)^ELASTIC_PASSWORD=(.+)$', '\1') | default([''], true) | first) }}
+    elk_password_source: >-
+      {{ 'vault' if vault_elastic_password | default('', true)
+         else ('environment' if lookup('ansible.builtin.env', 'ELASTIC_PASSWORD') else '.env') }}
+
+- name: Say where the password came from (never the value)
+  tags: [always]
+  ansible.builtin.debug:
+    msg: "elastic password from the {{ elk_password_source }}"
 
 - name: The elastic password is available
   tags: [always]

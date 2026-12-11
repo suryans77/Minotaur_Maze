@@ -1,0 +1,63 @@
+# jenkins role (FR-D-07, FR-D-03, FR-D-21). Jenkins itself runs on the host as
+# the systemd service `jenkins` (Phase 0; the Build Plan's fallback "run
+# Jenkins directly on the host"), and ngrok forwards GitHub's webhook to it.
+#
+# By default the role only VERIFIES that setup and changes nothing, so
+# site.yml is safe to re-run on the working demo machine. Two opt-in parts
+# change things, each behind its own switch:
+#
+#   jenkins_manage_ngrok: true   install ngrok.service as in SRS Appendix C
+#                                (needs vault_ngrok_authtoken; sudo)
+#   jenkins_manage_jobs: true    create the pipeline jobs that are missing
+#                                (needs vault_jenkins_user / _api_token)
+
+jenkins_url: http://localhost:8080
+jenkins_service: jenkins
+jenkins_user: jenkins
+# What the pipelines call, as the jenkins user (Jenkinsfile, Jenkinsfile.model).
+jenkins_required_commands:
+  - git
+  - curl
+  - docker
+  - "{{ kubectl_bin }}"
+  - ansible-playbook
+# The Phase 0 helper the pipelines call with sudo -n.
+jenkins_kubeconfig_sync: /usr/local/sbin/sync-minikube-kubeconfig
+
+# ngrok (FR-D-03, Appendix C).
+jenkins_ngrok_service: ngrok
+jenkins_manage_ngrok: false
+jenkins_ngrok_bin: /usr/local/bin/ngrok
+jenkins_ngrok_system_user: ngrok
+jenkins_ngrok_port: 8080
+
+# Pipeline jobs (Pipeline from SCM on main). Credentials they use, created in
+# Jenkins by hand (Manage Jenkins > Credentials), never by this role:
+#   dockerhub-creds          username + Docker Hub access token
+#   elastic-password         secret text
+#   ansible-vault-password   secret file: the vault password (FR-D-21)
+#   notify-telegram-token    secret text, optional (build notifications)
+#   notify-telegram-chat     secret text, optional
+jenkins_manage_jobs: false
+jenkins_repo_url: https://github.com/suryans77/Minotaur_Maze.git
+jenkins_repo_branch: "*/main"
+# The SCM credential the existing jobs use (the repository is public).
+jenkins_scm_credentials_id: dockerhub-creds
+jenkins_jobs:
+  - name: minotaur-maze
+    script_path: Jenkinsfile
+    description: App pipeline (SRS 6.2)
+  - name: minotaur-model
+    script_path: Jenkinsfile.model
+    description: Model pipeline (SRS 6.3)
+    # As in Jenkinsfile.model, so the first build can already be a promote run.
+    parameters:
+      - {name: MODE, type: choice, choices: [train, promote]}
+      - {name: PROMOTE_VERSION, type: string, default: ""}
+      - {name: DATA_SOURCE, type: choice, choices: [elasticsearch, simulate]}
+      - {name: GATE_TEST, type: choice, choices: [none, untrained]}
+      - {name: DRY_RUN, type: boolean, default: false}
+      - {name: ES_URL, type: string, default: "http://host.docker.internal:9200"}
+  - name: minotaur-datagen
+    script_path: Jenkinsfile.datagen
+    description: Bot dataset job (Build Plan, Phase 3). Manual only

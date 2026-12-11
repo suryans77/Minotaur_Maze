@@ -1,0 +1,18 @@
+# {{ ansible_managed }}
+# SRS Appendix C: GitHub webhooks -> Jenkins on localhost:{{ jenkins_ngrok_port }}.
+[Unit]
+Description=ngrok HTTP tunnel: GitHub webhooks -> Jenkins on localhost:{{ jenkins_ngrok_port }}
+Wants=network-online.target
+After=network-online.target docker.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User={{ jenkins_ngrok_system_user }}
+EnvironmentFile=/etc/ngrok/ngrok.env
+ExecStart={{ jenkins_ngrok_bin }} http {{ jenkins_ngrok_port }} --log=stdout
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

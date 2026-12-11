@@ -1,0 +1,38 @@
+# Template of ansible/group_vars/all/vault.yml (FR-D-20). NOT a secrets file:
+# every value below is a placeholder, and this file is not loaded by Ansible
+# (it is outside group_vars/).
+#
+# The real file is created ENCRYPTED, never in plaintext on disk in the repo:
+#
+#   ansible/scripts/vault-init.sh --vault-password-file ~/.config/minotaur/vault-pass
+#
+# which copies the existing values from the git-ignored .env, so nothing is
+# re-typed and no existing credential changes. View or edit it with:
+#
+#   ansible-vault view ansible/group_vars/all/vault.yml --vault-password-file ~/.config/minotaur/vault-pass
+#   ansible-vault edit ansible/group_vars/all/vault.yml --vault-password-file ~/.config/minotaur/vault-pass
+#
+# Variables are prefixed vault_ and are referenced (never copied) by the
+# non-secret names in group_vars/all/main.yml.
+
+# Elasticsearch built-in users (docker-compose.elk.yml, FR-D-06).
+vault_elastic_password: "<elastic superuser password>"
+vault_kibana_system_password: "<kibana_system password>"
+vault_logstash_internal_password: "<logstash_internal password>"
+
+# Kibana keys (FR-D-20: "the Kibana encryption key").
+vault_kibana_encryption_key: "<32+ characters>"
+vault_kibana_security_encryption_key: "<32+ characters, different from the one above>"
+
+# Jenkins API access for the jenkins role's optional job management.
+vault_jenkins_user: "<jenkins user>"
+vault_jenkins_api_token: "<jenkins API token>"
+
+# Optional. Build notifications (FR-D-20 "the notification token"): a Telegram
+# bot token. Leave empty to keep notifications in the Jenkins log only.
+vault_notify_telegram_token: ""
+vault_notify_telegram_chat_id: ""
+
+# Optional. ngrok authtoken, only for the jenkins role's opt-in management of
+# ngrok.service (SRS Appendix C). Leave empty to keep the current unit.
+vault_ngrok_authtoken: ""

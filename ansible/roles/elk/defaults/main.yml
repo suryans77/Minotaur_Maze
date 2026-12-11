@@ -9,8 +9,9 @@
 elk_es_url: http://localhost:9200
 elk_kibana_url: http://localhost:5601
 elk_user: elastic
-# The elastic password: ELASTIC_PASSWORD from the environment, else from the
-# repository's .env (git-ignored). The secrets role replaces this in Phase 5.
+# The elastic password: vault_elastic_password from the encrypted vault when
+# it is loaded (Phase 5, FR-D-09); else ELASTIC_PASSWORD from the environment,
+# else from the repository's .env (git-ignored).
 elk_env_file: "{{ repo_root }}/.env"
 
 elk_config_dir: "{{ repo_root }}/elk/elasticsearch"

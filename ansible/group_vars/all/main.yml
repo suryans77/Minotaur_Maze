@@ -1,5 +1,10 @@
-# Shared, non-secret settings. Secrets go in the vault file next to this one
-# (group_vars/all/vault.yml, FR-D-20), which arrives with the secrets role.
+# Shared, non-secret settings. Secrets live only in the encrypted vault file
+# next to this one, group_vars/all/vault.yml (FR-D-09, FR-D-20), as vault_*
+# variables; ansible/vault.example.yml lists them. Create it with
+# ansible/scripts/vault-init.sh and pass --vault-password-file to
+# ansible-playbook (FR-D-21). Without the vault file, every playbook still
+# runs: the secrets role is skipped and the elk role falls back to
+# ELASTIC_PASSWORD from the environment or .env, as before Phase 5.
 
 # The repository checkout these playbooks belong to (the Jenkins workspace in
 # the pipeline). Manifests are read from <repo_root>/k8s.

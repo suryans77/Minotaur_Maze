@@ -1,19 +1,14 @@
-# Provision the demo machine end to end (FR-D-08).
+# Provision the demo machine end to end (FR-D-07, FR-D-08): seven roles.
 #
-#   ansible-playbook -i ansible/inventory/hosts.yml ansible/site.yml -K
+#   ansible-playbook -i ansible/inventory/hosts.yml ansible/site.yml -K \
+#     --vault-password-file ~/.config/minotaur/vault-pass
 #
-# -K asks for the sudo password: k8s_cluster installs a systemd unit and
-# refreshes the Jenkins kubeconfig. Everything else runs as you. Reuses what
-# Phase 0 installed (Docker Desktop, Minikube, Jenkins, ngrok) and installs
-# nothing new. Add -e build_number=<N> -e dockerhub_namespace=<name> to deploy
-# a build as well.
-#
-# The elk play configures the running ELK stack (docker-compose.elk.yml must
-# be up): lifecycle policy, templates, dashboards and alert rules. Skip it
-# with --skip-tags elk while ELK is stopped.
-#
-# Roles still to come: secrets, jenkins (FR-D-07).
-- name: Prepare the host, Docker and the cluster
+# -K: k8s_cluster installs a systemd unit and refreshes the Jenkins
+# kubeconfig. --vault-password-file: the secrets role reads the encrypted
+# group_vars/all/vault.yml (FR-D-21); without a vault file the role is skipped.
+# Add -e build_number=<N> -e dockerhub_namespace=<name> to deploy a build.
+# Skip the elk role with --skip-tags elk while ELK is stopped.
+- name: Host, Docker and the cluster
   hosts: localhost
   gather_facts: true
   gather_subset: [min]
@@ -22,12 +17,28 @@
     - docker
     - k8s_cluster
 
-- name: Configure Elasticsearch and Kibana
+- name: Secrets from the vault
+  hosts: localhost
+  gather_facts: true
+  gather_subset: [min]
+  roles:
+    - role: secrets
+      tags: [secrets]
+      when: vault_elastic_password is defined
+
+- name: Elasticsearch and Kibana
   hosts: localhost
   gather_facts: false
   roles:
     - role: elk
       tags: [elk]
+
+- name: Jenkins and the webhook tunnel
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - role: jenkins
+      tags: [jenkins]
 
 - name: Deploy a build, when one is given
   hosts: localhost

@@ -1,0 +1,176 @@
+# Jenkins and its webhook tunnel (FR-D-03, FR-D-07). Read-only checks first;
+# the two opt-in parts follow. Idempotent: a second run reports changed=0.
+
+- name: Read the Jenkins service state
+  ansible.builtin.command:
+    argv: [systemctl, show, "{{ jenkins_service }}", -p, ActiveState, -p, UnitFileState]
+  register: jenkins_state
+  changed_when: false
+
+- name: Jenkins runs and starts at boot
+  ansible.builtin.assert:
+    that:
+      - "'ActiveState=active' in jenkins_state.stdout_lines"
+      - "'UnitFileState=enabled' in jenkins_state.stdout_lines"
+    fail_msg: "{{ jenkins_service }}.service is not active and enabled: {{ jenkins_state.stdout_lines }}"
+    quiet: true
+
+- name: Jenkins answers HTTP
+  ansible.builtin.uri:
+    url: "{{ jenkins_url }}/login"
+    status_code: [200, 403]
+  register: jenkins_http
+  retries: 6
+  delay: 5
+  until: jenkins_http is succeeded
+
+- name: Read the jenkins user's groups
+  ansible.builtin.command:
+    argv: [id, -nG, "{{ jenkins_user }}"]
+  register: jenkins_groups
+  changed_when: false
+
+- name: The jenkins user may use Docker
+  ansible.builtin.assert:
+    that: "'docker' in jenkins_groups.stdout.split()"
+    fail_msg: "{{ jenkins_user }} is not in the docker group ({{ jenkins_groups.stdout }})"
+    quiet: true
+
+- name: Find the commands the pipelines call
+  # `command -v` is a shell builtin, so this needs the shell.
+  ansible.builtin.shell: command -v {{ item | quote }}  # noqa: command-instead-of-shell
+  loop: "{{ jenkins_required_commands }}"
+  register: jenkins_commands
+  changed_when: false
+  failed_when: jenkins_commands.rc != 0
+
+- name: Find the kubeconfig helper the pipelines call with sudo -n
+  ansible.builtin.stat:
+    path: "{{ jenkins_kubeconfig_sync }}"
+  register: jenkins_sync_helper
+
+- name: The kubeconfig helper exists
+  ansible.builtin.assert:
+    that: jenkins_sync_helper.stat.exists and jenkins_sync_helper.stat.executable
+    fail_msg: "{{ jenkins_kubeconfig_sync }} is missing (Phase 0 helper)"
+    quiet: true
+
+- name: Read the ngrok service state
+  ansible.builtin.command:
+    argv: [systemctl, show, "{{ jenkins_ngrok_service }}", -p, ActiveState, -p, UnitFileState, -p, Restart]
+  register: jenkins_ngrok_state
+  changed_when: false
+
+- name: The ngrok tunnel runs, starts at boot and restarts after a crash (FR-D-03)
+  ansible.builtin.assert:
+    that:
+      - "'ActiveState=active' in jenkins_ngrok_state.stdout_lines"
+      - "'UnitFileState=enabled' in jenkins_ngrok_state.stdout_lines"
+      - "'Restart=no' not in jenkins_ngrok_state.stdout_lines"
+    fail_msg: "ngrok.service: {{ jenkins_ngrok_state.stdout_lines }}"
+    success_msg: "ngrok.service: {{ jenkins_ngrok_state.stdout_lines | join(', ') }}"
+
+# --- opt-in: ngrok.service as in SRS Appendix C ----------------------------------------
+
+- name: Install ngrok.service (SRS Appendix C)
+  when: jenkins_manage_ngrok | bool
+  become: true
+  block:
+    - name: The authtoken is in the vault
+      ansible.builtin.assert:
+        that: vault_ngrok_authtoken | default('') | length > 0
+        fail_msg: jenkins_manage_ngrok needs vault_ngrok_authtoken in the vault.
+        quiet: true
+      no_log: true
+
+    - name: An unprivileged ngrok system user
+      ansible.builtin.user:
+        name: "{{ jenkins_ngrok_system_user }}"
+        system: true
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: The configuration directory
+      ansible.builtin.file:
+        path: /etc/ngrok
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: The authtoken, readable by root only
+      ansible.builtin.template:
+        src: ngrok.env.j2
+        dest: /etc/ngrok/ngrok.env
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      notify: Restart ngrok
+
+    - name: The unit
+      ansible.builtin.template:
+        src: ngrok.service.j2
+        dest: /etc/systemd/system/{{ jenkins_ngrok_service }}.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart ngrok
+
+    - name: Enabled at boot
+      ansible.builtin.systemd_service:
+        name: "{{ jenkins_ngrok_service }}"
+        enabled: true
+        daemon_reload: true
+
+# --- opt-in: the pipeline jobs ------------------------------------------------------------
+
+- name: Create the missing pipeline jobs
+  when: jenkins_manage_jobs | bool
+  block:
+    - name: The Jenkins API credentials are in the vault
+      ansible.builtin.assert:
+        that:
+          - vault_jenkins_user | default('') | length > 0
+          - vault_jenkins_api_token | default('') | length > 0
+        fail_msg: jenkins_manage_jobs needs vault_jenkins_user and vault_jenkins_api_token.
+        quiet: true
+      no_log: true
+
+    - name: Look up each job
+      ansible.builtin.uri:
+        url: "{{ jenkins_url }}/job/{{ item.name }}/api/json"
+        url_username: "{{ vault_jenkins_user }}"
+        url_password: "{{ vault_jenkins_api_token }}"
+        force_basic_auth: true
+        status_code: [200, 404]
+      loop: "{{ jenkins_jobs }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: jenkins_job_lookup
+      no_log: true
+
+    - name: Create each missing job (existing jobs are never changed)
+      when: item.status == 404
+      ansible.builtin.uri:
+        url: "{{ jenkins_url }}/createItem?name={{ item.item.name | urlencode }}"
+        method: POST
+        url_username: "{{ vault_jenkins_user }}"
+        url_password: "{{ vault_jenkins_api_token }}"
+        force_basic_auth: true
+        headers:
+          Content-Type: application/xml
+        body: "{{ lookup('ansible.builtin.template', 'pipeline-job.xml.j2', template_vars={'job': item.item}) }}"
+        status_code: [200]
+      loop: "{{ jenkins_job_lookup.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      changed_when: true
+      no_log: true
+
+    - name: Report the jobs
+      ansible.builtin.debug:
+        msg: "{{ item.item.name }}: {{ 'created' if item.status == 404 else 'already present (left unchanged)' }}"
+      loop: "{{ jenkins_job_lookup.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"

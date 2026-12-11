@@ -1,0 +1,69 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<!-- {{ ansible_managed }}. Pipeline from SCM; triggers, parameters and options come from the Jenkinsfile.
+     Parameters listed here only let the FIRST build be started with parameters; from then on the
+     Jenkinsfile's own parameters block replaces them. -->
+<flow-definition plugin="workflow-job">
+  <description>{{ job.description | e }}</description>
+  <keepDependencies>false</keepDependencies>
+{% if job.parameters | default([]) %}
+  <properties>
+    <hudson.model.ParametersDefinitionProperty>
+      <parameterDefinitions>
+{% for p in job.parameters %}
+{% if p.type == 'choice' %}
+        <hudson.model.ChoiceParameterDefinition>
+          <name>{{ p.name | e }}</name>
+          <description>{{ p.description | default('') | e }}</description>
+          <choices class="java.util.Arrays$ArrayList">
+            <a class="string-array">
+{% for c in p.choices %}
+              <string>{{ c | e }}</string>
+{% endfor %}
+            </a>
+          </choices>
+        </hudson.model.ChoiceParameterDefinition>
+{% elif p.type == 'boolean' %}
+        <hudson.model.BooleanParameterDefinition>
+          <name>{{ p.name | e }}</name>
+          <description>{{ p.description | default('') | e }}</description>
+          <defaultValue>{{ 'true' if p.default | default(false) else 'false' }}</defaultValue>
+        </hudson.model.BooleanParameterDefinition>
+{% else %}
+        <hudson.model.StringParameterDefinition>
+          <name>{{ p.name | e }}</name>
+          <description>{{ p.description | default('') | e }}</description>
+          <defaultValue>{{ p.default | default('') | e }}</defaultValue>
+          <trim>true</trim>
+        </hudson.model.StringParameterDefinition>
+{% endif %}
+{% endfor %}
+      </parameterDefinitions>
+    </hudson.model.ParametersDefinitionProperty>
+  </properties>
+{% else %}
+  <properties/>
+{% endif %}
+  <definition class="org.jenkinsci.plugins.workflow.cps.CpsScmFlowDefinition" plugin="workflow-cps">
+    <scm class="hudson.plugins.git.GitSCM" plugin="git">
+      <configVersion>2</configVersion>
+      <userRemoteConfigs>
+        <hudson.plugins.git.UserRemoteConfig>
+          <url>{{ jenkins_repo_url | e }}</url>
+          <credentialsId>{{ jenkins_scm_credentials_id | e }}</credentialsId>
+        </hudson.plugins.git.UserRemoteConfig>
+      </userRemoteConfigs>
+      <branches>
+        <hudson.plugins.git.BranchSpec>
+          <name>{{ jenkins_repo_branch | e }}</name>
+        </hudson.plugins.git.BranchSpec>
+      </branches>
+      <doGenerateSubmoduleConfigurations>false</doGenerateSubmoduleConfigurations>
+      <submoduleCfg class="empty-list"/>
+      <extensions/>
+    </scm>
+    <scriptPath>{{ job.script_path | e }}</scriptPath>
+    <lightweight>true</lightweight>
+  </definition>
+  <triggers/>
+  <disabled>false</disabled>
+</flow-definition>
