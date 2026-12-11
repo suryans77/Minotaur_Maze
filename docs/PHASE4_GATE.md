@@ -979,3 +979,143 @@ Docker test stages were not re-run.
    exit dominant. Decisions 1, 3 and 4 of Phase 4b still stand, with
    different numbers. With the catch rate in the band, decision 1 is now
    about human players rather than the bots.
+
+## Phase 4 integration (2026-12-11)
+
+The game and the model are frozen as committed in `7def85f`. This section
+records:
+
+- the infrastructure added to take `model-p4c-r2` through the pipeline
+  unchanged;
+- the gates reproduced locally against the exact model file;
+- what still needs a live run.
+
+The model is never retrained, re-tuned or replaced. Its file is checked by
+SHA-256 at every step: `model.txt` is
+`fa5c9d9d1e864f23097dfa0e97e40b40e0aa7012161d929849f271fb523918cc`.
+
+### Exit gate, re-checked
+
+| # | Status | Evidence (2026-12-11) |
+|---|---|---|
+| G1 | **PENDING** (approval: [APPROVALS.md](APPROVALS.md) A2–A4) | `Jenkinsfile.model` has a promote mode for an approved, unchanged model (below). The cluster still runs build 8: `rule-based`, Phase 3 config `d68fc1a5a611c6c5` |
+| G2 | **PENDING** (approval A10: it trains a gate-test candidate) | `GATE_TEST=untrained` trains a deliberately weak candidate that is never published. Phase 4 local evidence: the verdict blocked the dev model at the fun gate |
+| G3 | **PASS** (local, reproduced) | Fun gate: **56.67 % (34/60)**, 26 escaped, 0 timeouts, 0 fallbacks |
+| G4 | **PASS** (local, reproduced) | Quality at 50 %: **45.69 %** (143/313, 95 % CI 40.3–51.2 %) vs production (rule-based) and nearest exit 1.92 %. Floor: **10/10** checkpoints above 33.3 %. Aimless bots, never trained on: 41.5 % mean |
+| G5 | **PASS** (Phase 4c record, not re-run) | 56.7 % vs 28.0 % for the rule-based Minotaur, 1,000 games each (see [Phase 4c](#phase-4c-new-layout-and-path-prediction)) |
+| G6 | **PASS** on Docker Compose (Phase 4); **PENDING** on Minikube (approval A8) | `ops/fallback-test.sh` scales minotaur to 0 under 12 bot games and counts `fallback` events by reason |
+
+### Gates reproduced against the exact model file
+
+The pipeline's commands were run locally on a scratch copy of `minotaur/model/`
+(`/tmp/mm-p4/model`, same SHA-256), with the trainer image built from this
+checkout:
+
+- `simulate`: the evaluation set under `config/game.yaml`. 1,400 games:
+  887 train / 313 test / 200 aimless, train/test overlap 0.
+- `gates --production <empty>`: production is the rule-based Minotaur, as
+  on the cluster today.
+- `verdict`, before the latency gate: exit 1, "latency MISSING", as
+  designed. It needs all three gates.
+
+| Gate | Result |
+|---|---|
+| quality (FR-M-10) | PASS: candidate 0.4569 vs production 0.0192 at 50 % |
+| baseline (FR-M-18) | PASS: 10/10 checkpoints above the 33.3 % floor |
+| fun (FR-M-11) | PASS: catch rate 0.5667, caught 34, escaped 26, timeout 0, fallbacks 0 |
+
+### Latency (FR-M-04, FR-M-12, NFR-01)
+
+The built image `minotaur-maze/minotaur:p4c-reveal` (`model-p4c-r2` baked in)
+was run under the pod's limits (`--read-only --cpus 0.5 --memory 192m`), with
+the load generator in its network namespace, exactly as `Jenkinsfile.model`
+runs it. Each run sent 3,000 recorded decision requests at 10 ticks/s per
+game. A timeout (5 s) counts as a failure. "Late" means an answer slower than
+one tick (100 ms).
+
+| Concurrent games on ONE pod | p50 | p95 | p99 | max | failures | late | gate |
+|---|---|---|---|---|---|---|---|
+| 8 (the gate's setting: one pod's share of 40 games on 5) | 2.12 ms | **2.81 ms** | 30.41 ms | 63.50 ms | 0 | 0 | PASS |
+| 20 | 1.80 ms | 2.71 ms | 58.60 ms | 86.29 ms | 0 | 0 | PASS |
+| 40 (no scaling) | 37.50 ms | **128.57 ms** | 390.27 ms | 395.64 ms | 0 | 294 | FAIL |
+
+The last row is why the HPA matters. A single 0.5-CPU pod cannot serve 40
+games inside 20 ms. NFR-01 holds only if the load is spread across at least
+5–6 pods. The 40-game cluster test is `ops/load-test.sh` (Phase 5, approval
+A5).
+
+**Full verdict.** `trainer verdict` was run on the metadata recorded after the
+8-game latency run, with the same `model.txt` (SHA-256 `fa5c9d9d…`):
+
+- quality, fun and latency: PASS;
+- baseline: PASS (10/10);
+- **exit 0**.
+
+This is the verdict the pipeline's "Gate verdict" stage computes, at the
+pipeline's default latency setting.
+
+**Evidence files.** Git-ignored, kept on the demo machine in
+`ops/out/phase4-integration-20261211/`:
+
+- `p4_gates.log`, `p4_latency.log` and `p4_verdict8.log`;
+- the scripts that produced them;
+- `frozen_baseline.sha256`, the 226-file baseline of the frozen gameplay and
+  ML files.
+
+### Pipeline changes for G1 (`Jenkinsfile.model`)
+
+Train mode behaves as before. These were added:
+
+- **`MODE=promote`**, started by hand or by a push that adds or changes
+  `model/approved/<version>/`. Its stages:
+  - check `model.txt` and `metadata.json` against `SHA256SUMS`;
+  - require `model_version` = the directory name, and refuse a gate-test
+    candidate;
+  - simulate an evaluation set (nothing is trained on it);
+  - run the same three gates and verdict;
+  - build `minotaur:<version>` (e.g. `model-p4c-r2`) and check that
+    `model.txt` inside the image is the approved file, byte for byte;
+  - scan, push, deploy (`deploy-model.yml -e model_tag=…`), verify.
+
+  The image tag equals the model's own version, so the UI label and the tag
+  agree (FR-G-14).
+- **`DATA_SOURCE=simulate`** for train mode. The dataset runs listed in
+  `model/config.yaml` (`p3-*`) were recorded under the Phase 3 rules and
+  maze, and `trainer train` refuses them for today's rules. The nightly run
+  (`MODE=train`, Elasticsearch) will therefore fail at Train until a Phase
+  4c dataset is recorded and listed. That is a team decision; nothing was
+  changed in `model/config.yaml`.
+- **Verify through the Service.** Ten requests to `http://minotaur/health`
+  from inside the game pod, all answering the new version. Then the
+  `config_hash` of the running game build is compared with the model
+  image's:
+  - **equal**: wait for `/api/info` to report the model;
+  - **different**: the build is **UNSTABLE** with the explanation. Every
+    decision falls back with `config_mismatch` until the app pipeline
+    deploys a game build with the same configuration.
+- Trivy image scan (report only), Vault-aware Ansible, notification with
+  the verdict lines.
+- `ops/stage-approved-model.sh` copies `minotaur/model/` to
+  `model/approved/<version>/` with `SHA256SUMS`. It does not stage or
+  commit.
+
+### Ordering constraint (app pipeline fun check)
+
+The app pipeline's FR-D-23 fun check measures the catch rate against the
+**production** model. Production is rule-based until G1, and the rule-based
+Minotaur catches 28.0 % under the Phase 4c rules. So the app pipeline cannot
+deploy Phase 4c gameplay before the model is promoted. The order in
+[APPROVALS.md](APPROVALS.md) (promote, then app) resolves this without
+changing any threshold.
+
+### ELK (model observability)
+
+No ELK change was needed. The fields the Minotaur dashboard reads already
+exist:
+
+- `model_version` on every decision and outcome;
+- `model_trained` and `model_deployed` events with the gate values;
+- `reason` on `fallback` events.
+
+`model-p4c-r2` appears there from its first deployed decision. ELK is
+stopped today, so this is pending approval A9.

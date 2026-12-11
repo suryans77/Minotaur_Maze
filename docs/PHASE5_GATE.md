@@ -1,0 +1,248 @@
+# Phase 5 gate review: scale, zero downtime and secrets
+
+Checked on **2026-12-11** on the demo machine:
+
+- WSL2 Ubuntu, VM 7.4 GiB.
+- Minikube v1.37, docker driver, 6 GB cap; the node reports 16 CPUs.
+- metrics-server and ingress addons enabled.
+
+The work is **uncommitted** in the working tree on top of `7def85f`.
+Nothing in this phase has been applied to the cluster or run in Jenkins:
+every live step waits for approval ([APPROVALS.md](APPROVALS.md)). The
+gameplay and the model are unchanged (final audit, frozen-file comparison).
+
+## Exit gate ([BUILD_PLAN.md](BUILD_PLAN.md), Phase 5)
+
+| Gate item | Status | Evidence |
+|---|---|---|
+| Under load, `minotaur` scales to at least 6 pods and p95 latency returns under 20 ms | **PENDING** (approval A5) | HPA written and accepted by a server-side dry run. The test is `ops/load-test.sh`. Measured locally: one 0.5-CPU pod at 40 games gives p95 128.6 ms (FAIL), and at 8 games 2.8 ms. So the criterion depends on the HPA spreading the load. Not yet measured on the cluster |
+| Requests spread across pods within ±20 % of the mean | **PENDING** (approval A5); **at risk** | `ops/request_distribution.py` computes it from the pods' own `http_request` events (10 unit tests). Risk: the game server keeps HTTP keep-alive connections to the minotaur Service, and kube-proxy balances per connection. See [Load balancing](#load-balancing) |
+| A deploy during 10 running bot games drops zero games and zero requests | **PENDING** (approval A6) | `ops/zero-downtime-test.sh`: 12 games plus a curl loop during `rollout restart`. Games refused at start (close 1013) are counted separately from games dropped mid-game |
+| `kubectl rollout undo` restores the previous model in one command | **PENDING** (approval A7) | `ops/rollback.sh`. The deploy role annotates `change-cause` per revision. `revisionHistoryLimit` 5 |
+| gitleaks finds no plaintext secret; `ansible-vault view` shows the encrypted file | gitleaks: **PASS** (final audit). `ops/leak-check.sh`: **PASS**, 0 hits for the six real `.env` secrets in the tree, history, `ops/out/` and the last Jenkins console logs. Vault: **implemented, tested with dummy values; PENDING** your password (A11) | `ansible/scripts/vault-init.sh` builds `group_vars/all/vault.yml` (AES-256) from `.env`. The round trip, the refusals and "no value printed" were checked in a scratch tree with dummy values |
+| Ansible runs as seven roles from a short `site.yml` | **PASS** (static) | `site.yml` has 7 roles: `common`, `docker`, `k8s_cluster`, `secrets`, `elk`, `jenkins`, `deploy`. `--syntax-check` and `ansible-lint` pass. Not run against the live machine (approval) |
+
+## What was built
+
+### Scaling (FR-D-10, FR-D-12, NFR-03)
+
+`k8s/hpa.yaml` is an `autoscaling/v2` HPA on `minotaur`: 2–10 replicas at 35 %
+average CPU (FR-D-12, unchanged from the SRS).
+
+- **Scale-up:** no stabilisation, up to +4 pods or +100 % per 15 s, the
+  larger of the two. From 2 pods the HPA can reach 6 in about 15 s and 10 in
+  about 30 s, inside the SRS's 2-minute recovery window.
+- **Scale-down:** 180 s stabilisation, at most −2 pods per minute. Pods are
+  not removed between load bursts.
+
+`k8s/minotaur.yaml` changes:
+
+- `replicas` removed: the HPA owns it. See the note in APPROVALS A4 about
+  the first apply.
+- `startupProbe` on `/health`: up to 60 s for the model to load. Then
+  liveness takes over without an initial delay.
+- `minReadySeconds: 5`.
+- `preStop: sleep 5` and `terminationGracePeriodSeconds: 30`. The endpoint
+  is removed before the process stops, so in-flight decisions finish.
+- Requests and limits unchanged: 50m/96Mi requests, 500m/192Mi limits. The
+  latency gate is measured under these limits.
+
+Other manifests:
+
+- `k8s/game.yaml`: `replicas: 2` (FR-D-10). The container, probes, drain
+  hook and 60 s grace period are unchanged (FR-D-18, checked by
+  `game/test/test_drain_budget.py`).
+- `k8s/frontend.yaml`: `replicas: 2`, `preStop: sleep 5`.
+- `k8s/pdb.yaml`: `minAvailable: 1` for game, minotaur and frontend. A node
+  drain or eviction never takes the last pod.
+
+### Zero downtime (FR-D-16 to FR-D-18, NFR-05, CR-16)
+
+The rollout settings were already in place: RollingUpdate,
+`maxUnavailable: 0`, `maxSurge: 1`, readiness probes. The game drain is also
+unchanged:
+
+- `preStop` runs `python -m app.drain`;
+- `/ready` returns 503 while draining;
+- new games are refused with close 1013;
+- games in progress finish within the 60 s grace period (`max_duration` 45 s
+  + 10 ≤ 60).
+
+Phase 5 adds the endpoint-removal sleeps for the stateless services and the
+PDBs. The test is `ops/zero-downtime-test.sh`.
+
+**What "zero dropped games" can and cannot mean here.** A game in progress
+always finishes on its old pod. A *new* game routed to a pod that has just
+started draining is refused with 1013 (try again). The browser then shows
+the error and the player starts again. The test counts these separately and
+does not hide them. Whether they count as "dropped" is a question for the
+SRS reconciliation ([SRS_RECONCILIATION.md](SRS_RECONCILIATION.md) R14). No
+client retry was added: that would be a frontend (gameplay UI) change.
+
+### Load balancing
+
+There are two load balancers (CR-15):
+
+1. **The NGINX Ingress** spreads players across game pods. The session
+   cookie keeps one browser on one game pod, and bots carry no cookie.
+2. **The `minotaur` ClusterIP Service** (kube-proxy) spreads decisions across
+   minotaur pods.
+
+**Risk to NFR-04.**
+
+- `game/app/decider.py` uses one `httpx2.AsyncClient` with keep-alive. Each
+  game pod reuses a few TCP connections, and kube-proxy picks a pod per
+  connection, not per request.
+- With 2 game pods and up to 10 minotaur pods, the spread depends on how
+  many connections each client opens under concurrency. httpx opens more as
+  requests overlap.
+- Pods added by the HPA receive only connections opened after they become
+  Ready.
+
+The load test therefore reports the distribution twice:
+
+- over the whole run;
+- over the **steady window**, from the first sample at the peak replica
+  count to the end of the games.
+
+It applies the ±20 % criterion unchanged. Changing the client's connection
+handling is a gameplay-service code change and is out of scope without
+approval. Options are listed in the reconciliation document.
+
+**Contingency if A5 measures a spread outside ±20 %.** Nothing here is
+applied; each option needs its own approval after the measurement.
+
+1. **Infrastructure only: per-request balancing through ingress-nginx.**
+   - Add an Ingress rule for an internal host (for example `minotaur-lb`)
+     that routes to the `minotaur` Service.
+   - Point `MINOTAUR_URL` in `k8s/game.yaml` at the controller under that
+     host. The game code reads `MINOTAUR_URL` already
+     (`game/app/main.py`), so no code changes.
+   - NGINX balances each request across the Service's endpoints, and new HPA
+     pods get traffic as soon as they are Ready.
+   - **Costs:**
+     - one more hop (expected well under 1 ms; to be measured against the
+       20 ms p95);
+     - the single ingress controller pod is now on the decision path;
+     - anyone who can reach `localhost:8081` could call `/decide` by sending
+       that Host header.
+   - **Rollback:** revert the two manifest lines.
+2. **Frozen code (game decider), only with an explicit exception.**
+   - Give the `httpx2.AsyncClient` in `game/app/decider.py` short-lived or
+     no keep-alive connections. Then kube-proxy picks a pod per request.
+   - This is the smallest change, but it touches the game server's decision
+     path, which is frozen.
+
+### Secrets (FR-D-09, FR-D-20 to FR-D-22, CR-13)
+
+| Piece | What it does |
+|---|---|
+| `ansible/vault.example.yml` | Lists every vault variable with a placeholder: Elasticsearch users, Kibana keys, Jenkins API, optional Telegram and ngrok |
+| `ansible/scripts/vault-init.sh` | Builds `ansible/group_vars/all/vault.yml` from the existing `.env`, AES-256 via `ansible-vault encrypt`. Refuses a password file inside the repo or with loose permissions, and refuses to overwrite without `--force`. Plaintext only in a private temp dir. Never prints a value |
+| `roles/secrets` | Asserts the vault is loaded. Creates the namespace, then applies only the Secrets that differ (`minotaur-elastic`), with the values on stdin, `no_log`, and only names and keys reported. Can render the ELK `.env` from the vault (`secrets_render_elk_env`) |
+| `roles/elk` | Takes the elastic password from the vault first, then the environment, then `.env`, and reports which one it used (never the value) |
+| `Jenkinsfile`, `Jenkinsfile.model` | `runAnsible()` passes `--vault-password-file` from the Jenkins Secret-file credential `ansible-vault-password` once `vault.yml` is in the checkout (FR-D-21). Before that, they run as today |
+
+**Tested with dummy values** in a scratch tree, never with the real `.env`:
+
+- encrypt, then decrypt with the password;
+- a value containing quotes and `$` survives the round trip;
+- the ciphertext contains no plaintext;
+- overwrite refused; mode-644 password file refused;
+- the `secrets` role against a stub `kubectl`: it applies a manifest with
+  base64 data;
+- `ansible-playbook -vvv` output contains neither the dummy value nor its
+  base64.
+
+**Ansible Vault under the equivalent-tools clause.** The course asks for
+"Vault". HashiCorp Vault would add a server to run, unseal and back up on a
+16 GB laptop that already hosts Minikube, ELK and Jenkins, for a handful of
+static secrets. Ansible Vault gives:
+
+- AES-256 encryption of the secrets in Git;
+- one password, held by Jenkins in its credentials store;
+- a role that turns them into Kubernetes Secrets.
+
+That is the same secret lifecycle, with no extra service.
+
+### Image scanning (NFR-08, SRS 6.2 step 9)
+
+`ci/trivy-scan.sh` runs `aquasec/trivy:0.68.2` with a persistent cache
+volume. It writes JSON for every severity and a HIGH/CRITICAL table, and
+**always exits 0**. Both pipelines call it inside
+`catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE')`: a scan problem
+colours the stage, never the build. Reports are archived per build.
+
+Local scan of the current images (report only; nothing suppressed):
+
+| Image | Base | CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN |
+|---|---|---|---|---|---|---|
+| frontend | `nginx:1.27-alpine` (Alpine 3.21.3, **end of support**) | 3 | 77 | 109 | 49 | 0 |
+| game | `python:3.11-slim` | 0 | 58 | 89 | 91 | 18 |
+| minotaur | `python:3.11-slim` | 0 | 58 | 95 | 92 | 18 |
+| repository (filesystem) | | 0 | 0 | 0 | 0 | 0 |
+
+The frontend criticals are base-image packages with fixes available:
+
+- `brotli-libs` 1.1.0-r2 → 1.1.1-r0 (CVE-2026-111497);
+- `libcrypto3`/`libssl3` 3.3.3-r0 → 3.3.7-r0 (CVE-2026-31789).
+
+Recommendation, not applied: move `NGINX_IMAGE` to a supported
+`nginx:*-alpine` and re-run the frontend test stage. That changes the image
+that serves the game page, so it is left for your decision.
+
+### Monitoring under load
+
+The Platform dashboard already has:
+
+- requests per pod;
+- total requests;
+- decide latency p50/p95 and latency by pod;
+- active games per game pod;
+- pod count;
+- errors;
+- fallbacks.
+
+No new panel was needed. CPU and memory are not in Elasticsearch: there is
+no Metricbeat, and adding it would cost RAM this machine does not have. They
+come from `kubectl top` and the HPA status, which `ops/watch-scaling.sh`
+records every 5 s.
+
+## Resource constraint analysis (NFR-12, SRS 7.1)
+
+| Component | SRS 7.1 budget | This machine (measured 2026-12-11) |
+|---|---|---|
+| Minikube | 6.0 GB | 6 GiB cap; the container uses 1.6 GiB (control plane, ingress, Filebeat, metrics-server, app). The app pods at idle: 51 Mi game, 46 Mi minotaur, 5 Mi frontend (`kubectl top`) |
+| Elasticsearch + Logstash + Kibana | 3.3 GB | Stopped |
+| Jenkins | 1.5 GB | JVM 0.87 GiB, plus about 1.5 GiB during a build (docker build, trainer) |
+| Host OS, Docker | 1.5 GB | Windows: about 2 GB free with Chrome and VS Code open |
+| **Total** | 15.3 GB of 16 GB | **Host: 15.3 GB. WSL VM: 7.4 GiB** (`.wslconfig` empty, so the default half applies) |
+
+Expected peak inside WSL during the load test, with ELK running: about
+9.2 GiB. That is about 3 GiB for Minikube with 10 minotaur pods, 3.3 GiB for
+ELK, 0.9 GiB for Jenkins, 1.5 GiB for a concurrent build, and 0.5 GiB for the
+kernel and cache. Options:
+
+1. **Recommended:** `memory=10GB`, `swap=4GB` and
+   `autoMemoryReclaim=gradual` in `.wslconfig` (approval A13).
+   - It holds the peak and leaves Windows about 5 GB.
+   - The SRS's 13 GB would leave Windows about 2 GB, less than it uses
+     today.
+2. Without it, run the load test with ELK stopped and no Jenkins build
+   running. Per-pod counts and latency then come from the pods' own logs
+   (`ops/load-test.sh` already does this), not from Kibana. Start ELK
+   afterwards for the dashboards.
+
+The app's own footprint at full scale, from requests and limits:
+
+- 10 minotaur pods: 960 Mi requested, 1.9 Gi limit;
+- 2 game pods;
+- 2 frontend pods.
+
+That fits inside the 6 GB node.
+
+## Not done in this phase, by design
+
+- No threshold changed: ≥ 6 replicas, ±20 %, p95 < 20 ms, 40–60 %.
+- No game or model code changed to meet a Phase 5 criterion.
+- Nothing applied to the cluster, Jenkins, Docker Hub or ELK.
