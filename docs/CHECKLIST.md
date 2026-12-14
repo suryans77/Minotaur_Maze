@@ -7,11 +7,12 @@
   checked in every pod by `ops/verify-model.sh` after build 20 and again
   after the 2026-12-14 rollback test.
 - The engineering work is closed. The automated Phase 4–6 gates pass, with
-  the limitations listed below. Owner decisions are recorded in `SRS.md`;
-  the rest stay open in [SRS_RECONCILIATION.md](SRS_RECONCILIATION.md).
+  the limitations listed below. The SRS was reconciled with the delivered
+  system at the owner's instruction: no reconciliation item is open
+  ([SRS_RECONCILIATION.md](SRS_RECONCILIATION.md)).
 - Human deliverables are **not** complete: H1–H3 and H6 remain (below).
-- Later commits on `main` that only change documentation are not deployed;
-  a push would start app build #21.
+- Commits after `ea00a2f` change documentation only. Pushing them starts a
+  rebuild of the same code: app build #21 for the closure documentation.
 
 Updated **2026-12-14**. Every row says what evidence exists. A gate counts as
 passed only with a runtime result; an implementation or a dry run is not
@@ -40,7 +41,7 @@ TASK, NOT RUN.
 | **P5**: rollback in one command | **PASS** (2026-12-11; re-run 2026-12-14) | `rollback-20261211T160605Z`: undo to the rule-based `:8` and back, about 10 s each. `rollback-20261214T140152Z`: `:20` → `:19` → `:20`, about 60 s each with 8 pods; model checksum verified after |
 | **P5**: no plaintext secrets; Vault | **PASS** | gitleaks 0. `ops/leak-check.sh --jenkins 10` (2026-12-14): 0 hits. `vault.yml` encrypted in Git (`87b022f`); Jenkins credential `ansible-vault-password` used by model builds #1 and #5 |
 | **P5**: seven Ansible roles from a short `site.yml` | **PASS** | `a14-20261214T105658Z`: `site.yml --check --diff` with the vault, `ok=51 changed=0 failed=0`, every role |
-| **P6**: docs, diagrams, traceability, reconciliation, demo pack | **PASS** (written and cross-checked) | `docs/`. `SRS.md` carries documentation corrections only; the requirement changes in SRS_RECONCILIATION are DECISION NEEDED |
+| **P6**: docs, diagrams, traceability, reconciliation, demo pack | **PASS** (written and cross-checked) | `docs/`. `SRS.md` reconciled with the delivered system (corrections, owner decisions, and the reconciliation applied at close, each listed in `SRS.md`) |
 | **P6**: clean-machine rebuild | **PASS** (isolated stack); fresh machine **NOT RUN** | `clean-rebuild-20261211T140822Z` |
 | **P6**: notifications | **PASS** (build log and archive); Telegram **PENDING USER ACTION** (optional, A12) | `ci/notify.sh` output in every console since app #11 |
 | **P6**: drift experiment | **DEFERRED**, not run (it trains a separate model) | `drift-20261211T141143Z/PLAN.md` |
@@ -105,8 +106,8 @@ TASK, NOT RUN.
 
 - **DECIDED (owner, 2026-12-14):** R12 (nightly stays suspended), R15
   (NFR-04 over a sustained run of at least 10 minutes).
-- **OPEN DECISIONS:** R1, R2, R4, R5, R7, R13, R14, R17, R18, R21; owner
-  confirmation of R10/R11 (FR-M-13, FR-M-14 wording).
+- **APPLIED (owner's instruction, 2026-12-14):** every other reconciliation
+  item; R10/R11 (FR-M-13, FR-M-14 wording) confirmed. No decision is open.
 - **DEFERRED:** drift experiment. **OPTIONAL:** A13 (`.wslconfig`).
 - **WAITING ON UPSTREAM:** the BusyBox fix in `nginx:1.30-alpine` and the
   Debian fixes in `python:3.11-slim`.

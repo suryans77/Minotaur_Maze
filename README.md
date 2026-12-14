@@ -14,17 +14,20 @@ Ansible to Kubernetes by Jenkins. Every model is trained, gated on accuracy,
 fun and latency, versioned as an image and rolled out the same way. Every
 event goes to ELK.
 
-**Status (2026-12-11).**
+## Status: implementation complete, deployment verified (2026-12-14)
 
-| Phase | State |
+| | |
 |---|---|
-| 0–3 | Done and deployed: pipeline, playable game, ELK, dataset generation |
-| 4 | The game and model are final (`model-p4c-r2`: 56.7 % catch rate, 45.7 % exit accuracy at mid-game vs 1.9 % for "nearest exit"). Not yet deployed through the model pipeline. [PHASE4_GATE.md](docs/PHASE4_GATE.md) |
-| 5 | HPA, PDBs, zero-downtime settings, Ansible Vault, Trivy and load/rollback/fallback tests are implemented. The live runs await approval. [PHASE5_GATE.md](docs/PHASE5_GATE.md) |
-| 6 | Docs, clean rebuild (PASS), notifications, drift-experiment preparation and demo pack are done. Playtest, rehearsals and video are human tasks. [PHASE6_GATE.md](docs/PHASE6_GATE.md) |
+| Deployed | App build **#20** (`ea00a2f`) verified at close: `game`, `minotaur`, `frontend` on Minikube. Later commits change documentation only; each push rebuilds the same code |
+| Model | **`model-p4c-r2`** (`model.txt` `fa5c9d9d…`): 56.7 % catch rate, 45.7 % exit accuracy at mid-game vs 1.9 % for "nearest exit", out-catches the rule-based Minotaur (56.7 % vs 28.0 %) |
+| Phase 4 | **PASS**: model deployed by Jenkins and shown in the UI and Kibana; a weak model blocked by the quality gate; fun, quality, ML-vs-rules, fallback, latency |
+| Phase 5 | **PASS**: 2 → 10 pods under 1,800 games, p95 2.7–3.2 ms; requests within ±20 % per pod over a sustained run (+13.9 %, +16.3 %); zero dropped games during rollouts of all three Deployments; one-command rollback; Ansible Vault; seven roles |
+| Phase 6 | **PASS** for the engineering work: docs, traceability, SRS reconciled, clean rebuild, notifications. Human tasks remain: playtest, cross-explain, rehearsals, screenshots ([HUMAN_TASKS.md](docs/HUMAN_TASKS.md)) |
 
-The next live steps, in order, with commands, risks and rollbacks, are in
-[`docs/APPROVALS.md`](docs/APPROVALS.md).
+Known limitations: the nightly 02:00 training run is suspended by decision
+(the approved model is not replaced automatically); NFR-04 needs a load run
+of at least 10 minutes; the base images carry inherited HIGH CVEs awaiting
+upstream fixes (0 CRITICAL). Details: [CHECKLIST.md](docs/CHECKLIST.md).
 
 ## How to play
 
@@ -48,16 +51,89 @@ build number identifies its balance settings.
 
 ## Architecture
 
-```
-browser ─▶ NGINX Ingress ─▶ frontend (nginx, x2)
-                        └─▶ game (FastAPI + WebSocket, 10 ticks/s, x2, drain on shutdown)
-                               └─ POST /decide, 50 ms deadline ─▶ minotaur Service ─▶ minotaur (x2..10, HPA)
-                               └─ fallback: the same rule-based policy, in process
-every pod ─ JSON events ─▶ Filebeat ─▶ Logstash ─▶ Elasticsearch ─▶ Kibana (4 dashboards, 3 alert rules)
-GitHub ─ webhook via ngrok ─▶ Jenkins (app, model, datagen pipelines) ─▶ Docker Hub, Ansible ─▶ Minikube
+```mermaid
+flowchart TB
+  P(["Player browser"]) -- "HTTP + WebSocket" --> ING
+
+  subgraph K8S["Kubernetes (Minikube), namespace minotaur"]
+    direction TB
+    ING["NGINX Ingress - load balancer 1<br/>cookie affinity, long WebSocket timeout"]
+    FE["frontend x2<br/>nginx, canvas client"]
+    GAME["game x2<br/>FastAPI + WebSocket, 10 ticks/s<br/>rules, fallback, drain"]
+    DEC["ingress-nginx - load balancer 2<br/>round robin per decision"]
+    MIN["minotaur 2-10 pods<br/>POST /decide, LightGBM model-p4c-r2"]
+    HPA["HPA: 35 % CPU<br/>+8 pods per 15 s"]
+    ING -- "/" --> FE
+    ING -- "/ws, /api" --> GAME
+    GAME -- "POST /decide, 50 ms deadline" --> DEC --> MIN
+    HPA -. scales .-> MIN
+  end
+
+  subgraph OBS["Observability"]
+    direction LR
+    FB["Filebeat DaemonSet"] --> LS["Logstash"] --> ES[("Elasticsearch")] --> KB["Kibana<br/>4 dashboards, 3 alerts"]
+  end
+
+  subgraph CICD["Delivery"]
+    direction LR
+    GH["GitHub"] -- "webhook via ngrok" --> JK["Jenkins<br/>app, model, datagen"] -- images --> DH[("Docker Hub")]
+  end
+
+  GAME & MIN -- "JSON events" --> FB
+  JK -- "Ansible deploy" --> K8S
+  ES -. "training data" .-> JK
 ```
 
-Diagrams: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+**One game tick.** The game server owns the rules; the Minotaur service only
+decides. It is never told the active exit.
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant G as game pod
+  participant L as ingress-nginx
+  participant M as minotaur pod
+  participant E as ELK
+  B->>G: move (arrow keys, Shift to run)
+  Note over G: tick: apply the player's move,<br/>sight and noise
+  G->>L: POST /decide (stateless, no active exit)
+  L->>M: next minotaur pod (round robin)
+  M-->>G: move, predicted exit, model_version
+  alt slow (> 50 ms), error or illegal move
+    G->>G: rule-based fallback (mazecore)
+  end
+  G-->>B: state, 10 times per second
+  G->>E: step, decision, fallback events
+```
+
+**Delivery and MLOps.** Every push runs the app pipeline. A push under
+`model/` or `features/` also runs the model pipeline, which deploys a model
+only if every gate passes.
+
+```mermaid
+flowchart TB
+  PUSH["git push to main"] --> APP & MODEL
+
+  subgraph APP["App pipeline (every push)"]
+    direction LR
+    A1["gitleaks<br/>6 test stages"] --> A2["fun check<br/>if game.yaml changed"] --> A3["build images<br/>integration test<br/>Trivy"] --> A4["push to<br/>Docker Hub"] --> A5["Ansible<br/>rolling deploy<br/>smoke test"]
+  end
+
+  subgraph MODEL["Model pipeline (model/ or features/ changed)"]
+    direction LR
+    M1["data: Elasticsearch,<br/>simulated games or<br/>an approved model"] --> M2["train<br/>LightGBM"] --> M3{"gates: quality,<br/>fun 40-60 %,<br/>p95 < 20 ms"}
+    M3 -- "all PASS" --> M4["minotaur:model-tag<br/>Trivy, push,<br/>deploy, verify"]
+    M3 -- "any FAIL" --> MX["build stops,<br/>nothing deployed"]
+  end
+
+  APP -- "deploy" --> LIVE["Live on Kubernetes<br/>rollback: kubectl rollout undo"]
+  MODEL -- "deploy if every gate passes" --> LIVE
+  LIVE --> MON["Kibana: accuracy per model version<br/>alert 10 points below the gate"]
+  MON -. "drift: retrain" .-> MODEL
+```
+
+More diagrams (deployment objects, failure paths):
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Repository layout
 
@@ -121,8 +197,8 @@ ops/clean-rebuild.sh                                                           #
 9. Deploy event and notification.
 
 **Model (`Jenkinsfile.model`, pushes under `model/` or `features/`, or by
-hand; the 02:00 schedule is suspended, see `docs/SRS_RECONCILIATION.md`
-R12).**
+hand; the 02:00 schedule is suspended by decision, see
+`docs/SRS_RECONCILIATION.md` R12).**
 
 1. Data, then train.
 2. Quality, fun and latency gates, then the verdict. A failing gate stops
@@ -135,7 +211,8 @@ R12).**
 `model/approved/<version>/` unchanged, under its own version (checked by
 SHA-256).
 
-Rollback: `kubectl -n minotaur rollout undo deployment/minotaur`.
+Rollback: `kubectl -n minotaur rollout undo deployment/minotaur` (about a
+minute; tested in both directions on 2026-12-11 and 2026-12-14).
 
 ## Secrets: why Ansible Vault
 
@@ -164,9 +241,9 @@ Setup: [`ansible/README.md`](ansible/README.md#vault).
 | [PHASE4](docs/PHASE4_GATE.md), [PHASE5](docs/PHASE5_GATE.md), [PHASE6](docs/PHASE6_GATE.md) gate reviews | Evidence per phase |
 | [Architecture](docs/ARCHITECTURE.md) | System, deployment, delivery and MLOps diagrams |
 | [Operations](docs/OPERATIONS.md) | Runbook and troubleshooting |
-| [Checklist](docs/CHECKLIST.md) | Every gate: verified, pending approval, failed or human-only |
-| [Approvals](docs/APPROVALS.md) | Live operations still to run, with commands, risks and rollback |
+| [Checklist](docs/CHECKLIST.md) | Project status; every gate with its evidence; limitations; human-only tasks |
+| [Approvals](docs/APPROVALS.md) | The live operations that were approved and run, with commands, risks and rollback |
 | [Traceability](docs/TRACEABILITY.md) | Every requirement → code, tests, evidence, status |
-| [SRS reconciliation](docs/SRS_RECONCILIATION.md) | Proposed SRS updates (not applied) |
+| [SRS reconciliation](docs/SRS_RECONCILIATION.md) | Where the delivered system differed from the SRS, and how each item was resolved |
 | [Demo](docs/DEMO.md), [Human tasks](docs/HUMAN_TASKS.md) | Demo script, viva Q&A, checklists, playtest and rehearsal procedures |
 | [CONTRIBUTING](CONTRIBUTING.md) | Branches, commits, pull requests |

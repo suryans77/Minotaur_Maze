@@ -1,6 +1,6 @@
 # SRS — Minotaur Maze (v2, reduced scope)
 
-Nov 25, 2026 · @suryans
+Nov 25, 2026 · @suryans · revised 2026-12-14 to match the delivered system (see "Reconciliation applied at project close")
 
 Minotaur Maze is a browser maze game whose monster uses a continuously retrained model to infer which exit the player is running for. This revision cuts roughly half the game and ML scope of v1 while keeping full coverage of all 30 CSE 816 marks, and fixes six design faults that would have failed on demo day.
 
@@ -93,7 +93,7 @@ Corrections of fact only: each row describes behaviour that is already implement
 | FR-M-13, FR-G-14 | Model image tagged `model-<build>`; model label `model-<build>` | A trained model: `model-<build>`. An approved model promoted unchanged (`Jenkinsfile.model`, `MODE=promote`): tagged with its own `model_version`, e.g. `model-p4c-r2`. In both cases the UI model label equals the deployed model's `model_version` | Model build 5; `ops/verify-model.sh` |
 | FR-M-14, Section 6.3 | Runs on a push that changes `model/` | Also on a push that changes `features/` (the shared feature module, FR-M-23). A push that adds or changes `model/approved/<version>/` runs the promote mode instead of training | `Jenkinsfile.model`, Checkout stage |
 
-The FR-M-13 and FR-M-14 rows do more than correct a fact: they add a case to each requirement's text (a promoted model's tag; two more trigger paths). The exact wording and what it implies are in `docs/SRS_RECONCILIATION.md` (R10, R11). They stay applied, flagged for the owner's confirmation.
+The FR-M-13 and FR-M-14 rows do more than correct a fact: they add a case to each requirement's text (a promoted model's tag; two more trigger paths). The exact wording and what it implies are in `docs/SRS_RECONCILIATION.md` (R10, R11). The project owner confirmed both on 2026-12-14.
 
 ### Decisions recorded by the project owner (2026-12-14)
 
@@ -101,6 +101,25 @@ The FR-M-13 and FR-M-14 rows do more than correct a fact: they add a case to eac
 |---|---|---|
 | NFR-04 | Verified over a sustained load run of at least 10 minutes, with the whole-run ±20 % criterion unchanged | Met: +13.9 % and +16.3 % over two runs of about 13 minutes. A shorter run can fail, because the starting pods carry the whole load for the 23–38 s before the HPA has scaled up (`docs/PHASE5_GATE.md`) |
 | FR-M-14 (02:00), Section 6.3 | The nightly schedule stays suspended. The production model stays `model-p4c-r2`; automatic replacement by a nightly model is not authorised | FR-M-14's 02:00 run is **not met**, by decision. Push-triggered builds still run |
+
+### Reconciliation applied at project close (2026-12-14)
+
+At the project owner's instruction, the requirements below were reworded to describe the delivered, frozen system. Unlike the corrections above, several of them **change what the requirement asks for**; each one is listed so it can be reviewed or reverted. The reasons and the earlier wording are in `docs/SRS_RECONCILIATION.md` (item numbers in brackets).
+
+| ID | Was | Now |
+|---|---|---|
+| FR-G-03 (R1) | One exit chosen at random as active | The exit furthest from the player's start cell is active (`game.active_exit: furthest`); it still varies from game to game |
+| FR-G-06 (R2) | — | Adds: the player is always faster than the Minotaur; the loader rejects `player.speed <= minotaur.speed` |
+| FR-G-17 (R3) | Random from a set of valid start cells | Random from 12 valid start cells, each with a single furthest exit, shared 4/4/4 between the exits |
+| FR-G-20 (R4) | Anywhere outside the safe zones, far enough from the player | Adds: within `minotaur.start_radius` (6) cells of the maze centre |
+| FR-M-03 (R5) | The Minotaur patrols when nothing is recent | The ML Minotaur moves to the player's predicted path; the rule-based Minotaur patrols |
+| FR-M-07, Section 6.3 (R7) | Train from Elasticsearch step events | From Elasticsearch dataset runs, or from games simulated under the committed `config/game.yaml`; the metadata records which |
+| FR-D-03, Appendix C (R18) | `ngrok.service` as in Appendix C, installed by the `jenkins` role | The unit running on the demo machine; the role verifies it and can install the Appendix C variant (opt-in) |
+| FR-D-15, CR-05 (R13) | The trainer runs as a Kubernetes Job | The trainer runs as a container in the model pipeline |
+| NFR-05 (R14) | Zero dropped games | Zero games in progress dropped; a new game refused by a draining pod (close 1013) is reported separately |
+| NFR-12, Section 7.1 (R17) | Within 13 GB | Within the WSL VM on the 16 GB host (7.4 GiB by default), measured with everything running |
+| Section 6.2 step 13 (R20) | Notify the result | In the build log and an archived `notification.json`; by Telegram when configured |
+| CR-11, Section 10.3 (R21) | A visibly faster Minotaur | A measured balance change (0.7/0.71: a visibly slower Minotaur, catch rate 49.5 %) |
 
 ## 1. Introduction
 
@@ -123,7 +142,7 @@ Out of scope: user accounts and passwords, multiplayer, mobile clients, sound ef
 
 | Term | Meaning |
 |---|---|
-| Active exit | The one exit of three, chosen at random each game, that lets the player win. Shown to the player, hidden from the Minotaur |
+| Active exit | The one exit of three that lets the player win: the exit furthest from the player's start cell. Shown to the player, hidden from the Minotaur |
 | Braid maze | A maze with some walls removed so loops exist and no single corridor is a bottleneck |
 | Fog of war | The rule that the Minotaur knows the player's position only through line of sight or noise |
 | Quality gate | A pipeline check that blocks a new model unless it predicts better than the production model and better than its baseline |
@@ -190,10 +209,10 @@ The game is one grid maze in which the player must reach the single active exit 
 |---|---|---|
 | FR-G-01 | The system shall provide one fixed level: a braid maze on a grid of at least 25×25 with 10–20% of walls removed | The level loads from a versioned file in the repo |
 | FR-G-02 | Every exit shall be reachable from every valid start cell by at least two distinct simple routes. A route is a sequence of orthogonal moves through walkable cells that visits no cell twice. It terminates at its destination exit, the first time it reaches it, and never passes through either of the other two exits. Two routes are distinct if their cell sequences differ; they may share intermediate cells | The level-validation test passes: for every valid start cell and each of the 3 exits, with the other two exits treated as blocked, at least two distinct simple routes ending at that exit are found. A start cell with only one such route, or none, to any exit is rejected |
-| FR-G-03 | The level shall have exactly 3 exits; one is chosen at random as active at game start | The active exit varies across 100 games |
+| FR-G-03 | The level shall have exactly 3 exits; one is chosen as active at game start: the exit furthest from the player's start cell (`game.active_exit: furthest`). Because start cells are shared equally between the exits (FR-G-17), the active exit varies from game to game | The active exit varies across 100 games and is always the exit furthest from that game's start cell |
 | FR-G-04 | The active exit shall be shown to the player and never sent to the Minotaur service | The Minotaur API request schema (Appendix D) has no active-exit field, and the service rejects a request carrying any field the schema does not list |
 | FR-G-05 | Every exit shall have a safe zone of 2 cells the Minotaur cannot enter | Movement test rejects Minotaur moves into any safe zone |
-| FR-G-06 | The player moves with the arrow keys on the ticks that `player.speed` schedules, exactly as the Minotaur's speed is scheduled (Section 4.2): one cell per move, or `player.run_speed` cells while holding Shift | Movement unit tests pass. At speed 0.6 the player moves on exactly 3 of every 5 ticks |
+| FR-G-06 | The player moves with the arrow keys on the ticks that `player.speed` schedules, exactly as the Minotaur's speed is scheduled (Section 4.2): one cell per move, or `player.run_speed` cells while holding Shift. The player is always faster than the Minotaur: the configuration loader rejects `player.speed <= minotaur.speed` | Movement unit tests pass. A configuration with `player.speed <= minotaur.speed` is rejected. At speed 0.6 the player moves on exactly 3 of every 5 ticks |
 | FR-G-07 | Running shall create noise the Minotaur hears within `noise.hearing_radius` cells (15); walking creates none | Noise events appear only while running |
 | FR-G-08 | The Minotaur shall see the player only along an unobstructed straight corridor | Line-of-sight unit tests pass |
 | FR-G-09 | The Minotaur moves at most 1 cell per tick, on the ticks that `minotaur.speed` schedules (Section 4.2), and may not stay still for more than 3 seconds | Anti-camping test passes. At speed 0.8 the Minotaur gets a move on exactly 4 of every 5 ticks, and at 1.0 on every tick |
@@ -204,10 +223,10 @@ The game is one grid maze in which the player must reach the single active exit 
 | FR-G-14 | The UI shows game timer, build version and Minotaur model version | The build label matches the deployed build number. The model label matches the `model_version` the minotaur service reports: `rule-based` in Phase 2, and from Phase 4 the deployed model's version: `model-<build>`, or an approved model's own version (FR-M-13) |
 | FR-G-15 | A player enters a nickname to start; no account or password is required | Game starts with nickname only |
 | FR-G-16 | **Removed** — leaderboard | — |
-| FR-G-17 | The player's start cell shall be chosen at random each game from a set of valid start cells, each at least 12 cells from every exit | Start cell varies across 100 games; FR-G-02 holds for every one of them |
+| FR-G-17 | The player's start cell shall be chosen at random each game from 12 valid start cells (`level.start_cell_count`), each at least 12 cells from every exit and each with a single furthest exit, shared equally (4/4/4) between the three exits | Start cell varies across 100 games; FR-G-02 holds for every one of them |
 | FR-G-18 | A game still in progress after `game.max_duration_seconds` ends as a `timeout`. The limit is counted in ticks: `round(max_duration_seconds × tick_rate)`. If the tick that reaches the limit also produces an escape or a catch, that result stands. `max_duration_seconds` must be at least 10 s shorter than the game pods' termination grace period (FR-D-18), so that a game in progress always finishes during a drain | A game in which neither side can reach the other ends as `timeout` on exactly the limit tick; escapes and catches before it are unaffected. A test checks `config/game.yaml` against `k8s/game.yaml` |
 | FR-G-19 | If the player's connection closes before the game ends (a disconnect, or a protocol violation that makes the server close the connection, Appendix E), the game ends as `abandoned` at the next tick boundary. That tick is not applied: no `step` event or `state` message is produced for it. A game server that is shutting down (FR-D-18) stops accepting new games and lets games in progress play to their normal end. Only a game still in progress when the process must exit is abandoned, in the same way. No game is left running without a player | Closing the socket mid-game produces exactly one `game_end` with `result: abandoned` within one tick, and exactly `duration_s × tick_rate` `step` events. A game in progress during a `game` rollout finishes with its normal result |
-| FR-G-20 | The Minotaur's start cell shall be chosen at random each game from the walkable cells outside every safe zone that have at least one neighbour the Minotaur may enter and are at least `minotaur.min_start_distance` moves, by shortest walkable path, from the player's start cell | Over 100 games, every Minotaur start is valid and far enough from the player. Level validation fails if any start cell has no eligible Minotaur start |
+| FR-G-20 | The Minotaur's start cell shall be chosen at random each game from the walkable cells outside every safe zone that have at least one neighbour the Minotaur may enter and are at least `minotaur.min_start_distance` moves, by shortest walkable path, from the player's start cell, and, when `minotaur.start_radius` is set (6), within that many cells of the maze centre | Over 100 games, every Minotaur start is valid and far enough from the player. Level validation fails if any start cell has no eligible Minotaur start |
 
 The tick rate, ranges and timings above are starting values. They are tuned by the settings sweep (FR-M-20) and recorded in `config/game.yaml`, so a balance change is a normal commit through the pipeline.
 
@@ -262,7 +281,7 @@ A **move predictor** (next move at a junction) remains specified as an optional 
 |---|---|
 | FR-M-01 | When the player is in sight, the Minotaur shall chase them using A* pathfinding. No model is involved |
 | FR-M-02 | When the player is out of sight, the Minotaur shall ask the exit predictor for the most likely target exit, compute the route from the player's last known position to that exit, and move to an interception point on that route ahead of the player's expected progress |
-| FR-M-03 | With no recent sighting or noise, the Minotaur shall patrol between the three exits, outside their safe zones. A sighting or noise is recent for `minotaur.memory_seconds` after it was observed |
+| FR-M-03 | With no recent sighting or noise, the ML Minotaur shall move to the player's predicted path (path prediction, `mazecore/intercept.py`); the rule-based Minotaur shall patrol between the three exits, outside their safe zones. A sighting or noise is recent for `minotaur.memory_seconds` after it was observed |
 | FR-M-04 | Each decision shall return in under 20 ms at p95 |
 | FR-M-05 | Every response shall include the model version that produced it |
 | FR-M-22 | If the minotaur service returns an error, exceeds a 50 ms deadline, returns a move the game rules reject (an illegal move), or refuses the request because its gameplay configuration differs (Appendix D), the game server shall fall back to rule-based hunting for that decision and log a `fallback` event with `reason` `error`, `deadline`, `illegal_move` or `config_mismatch`. If the fallback itself fails, the Appendix D last resort applies |
@@ -292,7 +311,7 @@ In every mode the Minotaur never chooses a move into a wall or a safe zone (FR-G
 | ID | Requirement |
 |---|---|
 | FR-M-06 | Four sim bots shall exist: exit-rusher and backtracker (**purposeful**, used for training), right-turner and random-walker (**aimless**, used only in gate and load test sets). Together the purposeful bots generate at least 300 headless games for the cold-start dataset |
-| FR-M-07 | The trainer shall read step events from Elasticsearch for a configurable window (default 7 days) and split train/test by game, never by row |
+| FR-M-07 | The trainer shall read step events of verified dataset runs from Elasticsearch for a configurable window (default 7 days), or simulate games in process under the committed `config/game.yaml` (`trainer simulate`); the model metadata records which. Train/test are split by game, never by row |
 | FR-M-08 | Training settings — features, hyperparameters, data window — shall live in `model/config.yaml` in Git |
 | FR-M-09 | Each trained model shall be saved with metadata: Git commit, Jenkins build number, data window, row count and metrics |
 | FR-M-23 | Feature extraction shall live in one shared module imported by both `model/` and `minotaur/`, never reimplemented on the serving side |
@@ -316,7 +335,7 @@ A model that fails any gate is not pushed to Docker Hub, and the build is marked
 | ID | Requirement |
 |---|---|
 | FR-M-13 | A model that passes all gates shall be baked into a `minotaur` image tagged `model-<build>` (an approved model promoted unchanged: its own `model_version`) and rolled out to Kubernetes |
-| FR-M-14 | The model pipeline shall run on every push that changes `model/` or `features/`, and on a schedule at 02:00. A push under `model/approved/` promotes that approved model instead of training |
+| FR-M-14 | The model pipeline shall run on every push that changes `model/` or `features/`, and on a schedule at 02:00. A push under `model/approved/` promotes that approved model instead of training. The 02:00 schedule is suspended by the owner's decision of 2026-12-14 (see "Decisions recorded by the project owner") |
 | FR-M-15 | The previous model image shall remain available for one-command rollback via `kubectl rollout undo` |
 | FR-M-16 | Prediction accuracy shall be logged live, prediction against actual, so Kibana shows accuracy per model version. A drop of more than 10 points from the gate score writes an alert document to an Elasticsearch index surfaced on the Minotaur dashboard |
 | FR-M-17 | Games shall be tagged `source: human` or `source: bot`, and bot games additionally tagged `bot_style`, so drift can be demonstrated and corrected by retraining |
@@ -392,7 +411,7 @@ Two Jenkins pipelines deliver the system: an app pipeline on every push, and a m
 |---|---|
 | FR-D-01 | All code, the level, configs, Dockerfiles, Compose files, Kubernetes manifests, Ansible playbooks and both Jenkinsfiles shall live in one GitHub repository |
 | FR-D-02 | Work happens on feature branches merged into `main` by pull request; every team member commits regularly throughout the project |
-| FR-D-03 | A GitHub webhook ("GitHub hook trigger for GITScm polling") shall start Jenkins within 10 seconds of a push to `main`, delivered through an ngrok HTTP tunnel whose static public URL forwards to Jenkins on `localhost:8080`. The webhook targets `https://<ngrok-dev-domain>/github-webhook/` (content type `application/json`, push events). ngrok runs as the systemd service `ngrok.service`, enabled at boot with `Restart=on-failure` and installed by the `jenkins` Ansible role, so a reboot, a closed terminal or a crashed agent cannot silently break the trigger (Appendix C) |
+| FR-D-03 | A GitHub webhook ("GitHub hook trigger for GITScm polling") shall start Jenkins within 10 seconds of a push to `main`, delivered through an ngrok HTTP tunnel whose static public URL forwards to Jenkins on `localhost:8080`. The webhook targets `https://<ngrok-dev-domain>/github-webhook/` (content type `application/json`, push events). ngrok runs as the systemd service `ngrok.service`, enabled at boot with `Restart=always`, so a reboot, a closed terminal or a crashed agent cannot silently break the trigger. The `jenkins` Ansible role verifies the service (Appendix C) |
 
 FR-D-02 is graded directly — CR-01 asks for commit history by every member. One person merging everyone's work reads badly and is easy to avoid.
 
@@ -418,16 +437,16 @@ Neither tool is graded; CR-02 grades the webhook trigger itself. One real differ
 10. Push images to Docker Hub using the token from the Jenkins credentials store.
 11. Deploy: `ansible-playbook deploy.yml -e build=<build>`, which applies the manifests and waits for the rollout.
 12. Smoke test: open the game page through the Ingress and check the version label equals `<build>`.
-13. Notify the result.
+13. Notify the result: in the build log and an archived `notification.json`, and by Telegram when its credentials are configured.
 
 **Runtime budget: under 5 minutes** for a push that changes one service. Thirteen stages run naively are easily 15 minutes on a laptop already hosting Minikube, Jenkins and ELK, which would make the demo impossible. To stay inside the budget: build only changed services using path filters, run gitleaks and the unit tests in parallel, cap the integration test at one bot and one game, and warm the Docker layer cache before the demo. Measure this at the Phase 1 gate, not in Phase 6 when the pipeline is too late to restructure.
 
-### 6.3 Model pipeline (`Jenkinsfile.model`, changes under `model/` and 02:00 daily)
+### 6.3 Model pipeline (`Jenkinsfile.model`, pushes under `model/` or `features/`; the 02:00 run is suspended)
 
-1. Fetch step events from Elasticsearch for the configured window.
+1. Fetch step events from Elasticsearch for the configured window, or simulate games under `config/game.yaml` (FR-M-07). A push under `model/approved/` skips training and evaluates the approved model (promote).
 2. Train the exit predictor with the settings in `model/config.yaml`.
 3. Run the quality gate, fun gate and latency gate (FR-M-10 to FR-M-12).
-4. On pass, build and push `minotaur:model-<build>` to Docker Hub.
+4. On pass, build and push `minotaur:model-<build>` (promote: the model's own version) to Docker Hub.
 5. Deploy with the same Ansible role and log a `model_deployed` event to Elasticsearch, which Kibana draws as a deploy marker.
 
 ### 6.4 Containers
@@ -456,7 +475,7 @@ Neither tool is graded; CR-02 grades the webhook trigger itself. One real differ
 | FR-D-12 | HPA on `minotaur`: 2–10 replicas at 35% average CPU |
 | FR-D-13 | **Removed** — HPA on `game` |
 | FR-D-14 | **Removed** — Redis StatefulSet |
-| FR-D-15 | The trainer shall run as a Kubernetes Job; Filebeat as a DaemonSet |
+| FR-D-15 | The trainer shall run as a container in the model pipeline on the Jenkins agent, like the other pipeline tools; Filebeat as a DaemonSet |
 
 Resource requests on both Deployments are mandatory, not cosmetic: without them the HPA reports `<unknown>` targets and never scales.
 
@@ -487,14 +506,14 @@ The system must stay responsive at 40 concurrent games on a single 16 GB host, d
 | NFR-02 | Performance | Game state broadcast at 10 ticks/s with jitter under 20 ms on the local network | Client-side tick timing log |
 | NFR-03 | Scalability | A load of 40 sim-bot games triggers the HPA to add minotaur pods, and latency returns under target within 2 minutes | `kubectl get hpa -w` during load test |
 | NFR-04 | Scalability | Requests spread across all minotaur pods within ±20% of the mean | Kibana requests-per-pod panel, over a sustained load run of at least 10 minutes (owner decision, 2026-12-14) |
-| NFR-05 | Availability | Zero failed requests and zero dropped games during an app or model rollout | A curl loop plus 10 bot games running through a deploy |
+| NFR-05 | Availability | Zero failed requests and zero games in progress dropped during an app or model rollout. A new game start refused by a draining pod (WebSocket close 1013, retryable) is reported separately | A curl loop plus 10 bot games running through a deploy |
 | NFR-06 | Availability | Killing any one game or minotaur pod causes no visible outage | `kubectl delete pod` during play |
 | NFR-07 | Security | No plaintext secret in Git, Jenkinsfiles, images or manifests | gitleaks in the pipeline; manual repo search |
 | NFR-08 | Security | Containers run as non-root; Trivy findings are reviewed and recorded, not gating | Trivy report archived per build |
 | NFR-09 | Security | The game API validates every input; the server rejects illegal or too-frequent moves | Unit tests with malformed inputs |
 | NFR-10 | Maintainability | Services are independently buildable and deployable; Ansible uses roles | Repo structure review |
 | NFR-11 | Reproducibility | Any deployed model traces to its commit, build, data window and metrics; any deployed game traces to its balance settings through its build number | Model metadata in the image and in Elasticsearch |
-| NFR-12 | Resource use | The whole stack — cluster, ELK and Jenkins — runs within 13 GB, leaving headroom for a browser | `free -h` and `kubectl top` during the demo |
+| NFR-12 | Resource use | The whole stack — cluster, ELK and Jenkins — runs on the 16 GB host inside the WSL VM (7.4 GiB, the WSL default), leaving headroom for a browser | `free -h` and `kubectl top` during the demo |
 
 ### 7.1 RAM budget
 
@@ -510,6 +529,8 @@ v1 specified a 14 GB ceiling without a breakdown, and the component defaults wou
 | Host OS and Docker daemon | 1.5 GB | |
 | Headroom for a browser and terminals | 3.0 GB | |
 | **Total** | **15.3 GB of 16 GB** | |
+
+Measured on the demo machine (2026-12-14): the WSL VM has 7.4 GiB (no `.wslconfig`), and Minikube is capped at 6 GB. The 1,800-game load test ran inside it with ELK up and no Jenkins build running. Setting `memory=` in `.wslconfig` is optional.
 
 If the machine starts swapping during the load test, the first lever is lowering the concurrent-game target, not raising Minikube. Reporting a load test at 30 games that actually works is worth more than claiming 200 and showing a frozen laptop.
 
@@ -556,13 +577,13 @@ Every requirement in the CSE 816 guidelines maps to at least one specified featu
 | CR-02 | CI/CD with Jenkins, GitHub hook trigger for GITScm polling, Jenkins pipelines | 20 | Declarative `Jenkinsfile` (app) and `Jenkinsfile.model` (model); GitHub webhook via an ngrok tunnel | FR-D-03, 6.2, 6.3 | Push a commit; Jenkins starts within 10 s with no manual click |
 | CR-03 | Containerisation with Docker and Docker Compose | 20 | Dockerfile per service; Compose for the local app stack, the pipeline integration test and ELK | FR-D-04 to FR-D-06 | `docker compose up` starts the game locally |
 | CR-04 | Configuration management with Ansible playbooks | 20 | `site.yml` provisions the machine; `deploy.yml` deploys each build | FR-D-07, FR-D-08 | Pipeline deploy stage runs the playbook; show its output |
-| CR-05 | Orchestration and scaling with Kubernetes | 20 | Deployments, Services, Ingress, Job, DaemonSet, HPA | FR-D-10 to FR-D-15 | `kubectl get all` shows the running system |
+| CR-05 | Orchestration and scaling with Kubernetes | 20 | Deployments, Services, Ingress, DaemonSet, HPA, PodDisruptionBudgets | FR-D-10 to FR-D-15 | `kubectl get all` shows the running system |
 | CR-06 | Monitoring and logging with the ELK Stack | 20 | Filebeat → Logstash → Elasticsearch → Kibana | Section 8 | Show events arriving live in Kibana Discover |
 | CR-07 | Git updates trigger Jenkins fetching and building the code | 20 | Webhook starts the app pipeline; Checkout and Build stages | 6.2 steps 1–3 | Pipeline stage view after a push |
 | CR-08 | Running automated tests | 20 | Unit tests, level validation, sim-bot integration games, the conditional config fun check; model gates in the model pipeline | 6.2 steps 4–7, FR-G-02, FR-M-10 to FR-M-12, FR-D-23 | Push a deliberately failing test; pipeline stops before Docker Hub |
 | CR-09 | Pushing Docker images to Docker Hub | 20 | Images tagged `<service>:<build>`, pushed with the Docker Hub token from Jenkins credentials | 6.2 step 10 | Show the new tag on Docker Hub |
 | CR-10 | Deploying the images to a target system | 20 | Ansible deploy role applies manifests to the Kubernetes cluster and waits for rollout | 6.2 step 11 | `kubectl rollout status` and new pod image tags |
-| CR-11 | New changes visible on refreshing the application | 20 | Build and model version labels in the UI; the demo change is a **balance** change — Minotaur speed in `config/game.yaml` — which is visible in play, not just cosmetically | FR-G-14, FR-D-24, 6.2 step 12 | Push a speed change, refresh, see the new build number and a visibly faster Minotaur |
+| CR-11 | New changes visible on refreshing the application | 20 | Build and model version labels in the UI; the demo change is a **balance** change — Minotaur speed in `config/game.yaml` — which is visible in play, not just cosmetically | FR-G-14, FR-D-24, 6.2 step 12 | Push a measured speed change (Minotaur 0.7, player 0.71: catch rate 49.5 %, inside the fun band), refresh, see the new build number and a visibly slower Minotaur |
 | CR-12 | Application logs feed ELK; Kibana dashboard visualises them with insights | 20 | Structured events from every service; four dashboards | Section 8, Appendix B | Walk through the Gameplay and Minotaur dashboards |
 | CR-13 | Secure storage with Vault (Ansible Vault) | 3 | Ansible Vault encrypts app secrets in Git; the `secrets` role turns them into Kubernetes Secrets; Jenkins holds only the vault password and Docker Hub token. README justifies Ansible Vault under the guidelines' equivalent-tools clause | FR-D-09, FR-D-20 to FR-D-22 | `ansible-vault view group_vars/all/vault.yml`; gitleaks finds nothing in the repo |
 | CR-14 | Modular design with Ansible roles | 3 | Seven roles, one per concern | FR-D-07 | Show `roles/` and the short `site.yml` |
@@ -609,7 +630,7 @@ The project is accepted when every row of Section 9 can be shown live in one run
 
 1. Show the repo, the seven Ansible roles, the short `site.yml`, and `ansible-vault view` on the encrypted secrets file.
 2. Classmates join and play while the Gameplay dashboard fills.
-3. Push a **balance** change — Minotaur speed in `config/game.yaml`. Walk through the Jenkins stages, including the conditional fun check. Refresh: new build number, and the Minotaur is visibly faster in play.
+3. Push a **balance** change — Minotaur speed in `config/game.yaml`. Walk through the Jenkins stages, including the conditional fun check. Refresh: new build number, and the Minotaur visibly changes speed in play. The measured change is 0.7/0.71 (a slower Minotaur, catch rate 49.5 %); the player must stay faster than the Minotaur (FR-G-06).
 4. Push a deliberately broken test; show the pipeline stopping before Docker Hub.
 5. Push a `config/game.yaml` value that breaks balance; show the fun check rejecting it in about two minutes, without a training run.
 6. Start the 40-game load test; show the HPA adding minotaur pods and requests spreading evenly across pods in Kibana.
@@ -755,27 +776,25 @@ The player's true position on ticks the Minotaur did not observe, and `dist_to_e
 | `prediction_outcome` | game | Phase 2, nearest-exit baseline (FR-M-18) | Phase 2 gate |
 | `app_deployed` | pipeline (deploy stage) | Phase 2 | Phase 2 gate |
 | `pipeline_run` | pipeline (`post` step) | Phase 3 | First Jenkins run of the Phase 3 `Jenkinsfile` |
-| `model_trained` | trainer Job | Phase 4 | **Phase 4 gate** |
+| `model_trained` | trainer (model pipeline) | Phase 4 | **Phase 4 gate** |
 | `model_deployed` | model pipeline | Phase 4 | **Phase 4 gate** |
 
 ### Appendix C — ngrok service
 
-The `jenkins` Ansible role installs this unit, enables it at boot, and writes `/etc/ngrok/ngrok.env` (FR-D-03).
+The unit running on the demo machine, installed by hand in Phase 0. The `jenkins` Ansible role checks that it is enabled and active (FR-D-03). The role can also install a hardened variant (an unprivileged `ngrok` user, the token in `/etc/ngrok/ngrok.env`), opt-in through `jenkins_manage_ngrok`; that needs the ngrok token in the vault.
 
 ```ini
-# /etc/systemd/system/ngrok.service — installed by the jenkins Ansible role
+# /etc/systemd/system/ngrok.service
 [Unit]
-Description=ngrok HTTP tunnel: GitHub webhooks -> Jenkins on localhost:8080
+Description=Ngrok tunnel for Jenkins
+After=network-online.target
 Wants=network-online.target
-After=network-online.target docker.service
-StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-User=ngrok
-EnvironmentFile=/etc/ngrok/ngrok.env
-ExecStart=/usr/local/bin/ngrok http 8080 --log=stdout
-Restart=on-failure
+User=suryans
+ExecStart=/usr/local/bin/ngrok http 8080 --config=/home/suryans/.config/ngrok/ngrok.yml
+Restart=always
 RestartSec=5
 
 [Install]
@@ -783,9 +802,8 @@ WantedBy=multi-user.target
 ```
 
 - `ngrok http 8080` forwards to Jenkins on `localhost:8080`. With no `--url` flag, ngrok serves the account's static dev domain, so the webhook URL never changes.
-- `/etc/ngrok/ngrok.env` holds `NGROK_AUTHTOKEN` and is readable by root only (mode `0600`).
-- `Restart=on-failure` with `RestartSec=5` brings the agent back after a crash. `StartLimitIntervalSec=0` stops systemd giving up if the network is slow to come up at boot.
-- `User=ngrok` runs the agent as an unprivileged system user, not root.
+- The auth token is in the user's `ngrok.yml`, outside the repository.
+- `Restart=always` with `RestartSec=5` brings the agent back after a crash or an exit.
 - Logs go to the journal: `journalctl -u ngrok`.
 
 ### Appendix D — Minotaur decision API (FR-M-24)

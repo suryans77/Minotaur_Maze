@@ -1,8 +1,9 @@
 # Architecture
 
-These diagrams describe the system as built: the gameplay and model frozen
-in `7def85f`, plus the Phase 5/6 infrastructure (`a0bb8bf`..`2739263`). They
-render on GitHub (Mermaid).
+These diagrams describe the system as deployed at project close (app build
+#20, `ea00a2f`, model `model-p4c-r2`): the gameplay and model frozen in
+`7def85f`, plus the Phase 5/6 infrastructure. They render on GitHub
+(Mermaid).
 
 ## 1. System
 
@@ -15,7 +16,7 @@ flowchart LR
     ING[NGINX Ingress<br/>cookie affinity, long WS timeout]
     FE[frontend x2<br/>nginx, static site]
     GAME[game x2<br/>FastAPI + WebSocket<br/>10 ticks/s, rules, drain]
-    SVC((minotaur Service<br/>ClusterIP))
+    DEC[ingress-nginx<br/>Ingress minotaur-decide<br/>round robin per request]
     MIN[minotaur 2..10 HPA<br/>FastAPI /decide<br/>LightGBM exit predictor<br/>+ rule-based policy]
     FB[Filebeat DaemonSet<br/>kube-system]
   end
@@ -32,15 +33,20 @@ flowchart LR
   UI -- HTTP / WebSocket --> ING
   ING -- "/" --> FE
   ING -- "/ws, /api" --> GAME
-  GAME -- "POST /decide (50 ms deadline)" --> SVC --> MIN
+  GAME -- "POST /decide (50 ms deadline)" --> DEC -- "minotaur Service endpoints" --> MIN
   GAME -. "fallback: same rule-based code (mazecore)" .-> GAME
   GAME & MIN -- JSON events on stdout --> FB --> LS --> ES --> KB
   JK -- pipeline_run, app/model_deployed --> LS
-  ES -- step events --> TR[trainer<br/>in Jenkinsfile.model]
+  ES -- "step events (or simulated games)" --> TR[trainer<br/>in Jenkinsfile.model]
 ```
 
 - **Two load balancers** (CR-15): the Ingress spreads browsers across game
-  pods, and the `minotaur` Service spreads decisions across minotaur pods.
+  pods (cookie affinity). Decisions go to the ingress controller by its
+  in-cluster name (`MINOTAUR_URL`), and the `minotaur-decide` Ingress
+  balances **each request** round robin over the Ready minotaur pods. The
+  game server reuses keep-alive connections, so kube-proxy alone, which
+  balances connections, left new HPA pods idle (NFR-04,
+  [PHASE5_GATE.md](PHASE5_GATE.md#load-balancing)).
 - **Statelessness** (FR-M-24): every decision request carries everything the
   decision needs. Any minotaur pod can answer, which is what lets the HPA
   add pods freely.
@@ -63,7 +69,8 @@ flowchart TB
       S1((Service frontend))
       S2((Service game))
       S3((Service minotaur))
-      I[Ingress]
+      I[Ingress minotaur-maze<br/>players]
+      I2[Ingress minotaur-decide<br/>decisions, round robin]
       SEC[Secret minotaur-elastic<br/>from Ansible Vault, secrets role<br/>no pod reads it yet]
     end
   end
@@ -72,7 +79,8 @@ flowchart TB
   end
   I --> S1 --> D1
   I --> S2 --> D2
-  D2 --> S3 --> D3
+  D2 -- "/decide via ingress-nginx" --> I2 --> S3 --> D3
+  HPA[HPA 2-10<br/>metrics every 15 s<br/>+8 pods per 15 s] -.-> D3
 ```
 
 Rollout settings on every Deployment (FR-D-16/17):

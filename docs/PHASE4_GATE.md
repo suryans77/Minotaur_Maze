@@ -1,5 +1,12 @@
 # Phase 4 gate review
 
+> **Final status (2026-12-14): PASS.** Every Phase 4 gate passed live
+> ([live delivery](#live-delivery-2026-12-11-to-2026-12-14)); `model-p4c-r2` is
+> deployed. This file keeps the review as it developed: the "Decisions
+> needed" sections below were resolved by Phases 4b and 4c, and the SRS
+> items they raised were reconciled on 2026-12-14
+> ([SRS_RECONCILIATION.md](SRS_RECONCILIATION.md)).
+
 Status of the Phase 4 ("ML Minotaur and model pipeline") exit gate in
 [`BUILD_PLAN.md`](BUILD_PLAN.md). Checked on **2026-12-06** on the demo machine
 (WSL2 Ubuntu, Docker Desktop, ELK 8.19.26, basic licence). The working tree is
@@ -193,7 +200,7 @@ created with the real mappings, holding five controlled versions. Only the
 one 15 points below its gate score (30.0 % vs 45.0 %, 400 outcomes) is
 flagged. The scratch indices are deleted afterwards.
 
-**Not applied yet.** The running ELK needs `ansible-playbook ansible/elk.yml`.
+**Not applied yet** at the time of writing. The running ELK needs `ansible-playbook ansible/elk.yml` (applied on 2026-12-11 under approval A9).
 That run loads the new mappings (`metrics.*` as numbers), the Logstash
 allow-list for `model_trained`, the rule and the dashboard. Until it has run
 and a `model_trained` event exists, the rule cannot evaluate on the real

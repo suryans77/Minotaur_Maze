@@ -2,45 +2,45 @@
 
 ## Status (2026-12-14)
 
-`docs/SRS.md` was edited once, for **documentation corrections only**: its
-section "Documentation corrections, Phases 4–6 (2026-12-14)" lists each
-one. They describe behaviour that is implemented, committed and verified,
-and none changes what a requirement asks for. Every other item stays a
-proposal: it would change a requirement's meaning, so it needs the team's
-decision. The project owner decided R12 and R15 on 2026-12-14 (recorded
-in `SRS.md`, "Decisions recorded by the project owner"). The items still
-marked DECISION NEEDED are open: no answer has been assumed for them.
+`docs/SRS.md` was edited twice. First, for documentation corrections of
+fact (its section "Documentation corrections, Phases 4–6"). Then, at the
+project owner's instruction on 2026-12-14, every remaining item was applied
+so that the SRS describes the delivered system (its section "Reconciliation
+applied at project close"). Several of those change what a requirement asks
+for; they are listed there so each can be reviewed or reverted. The owner
+also decided R12 and R15 ("Decisions recorded by the project owner"). No
+item is open.
 
 | # | Status | Notes |
 |---|---|---|
-| R1 FR-G-03 active exit | **DECISION NEEDED** | Implemented as "furthest from the start". The start cell is random over 12 cells shared 4/4/4 between the exits, so the active exit still varies from game to game, but it is not "chosen at random" as written |
-| R2 FR-G-06 speeds | **PARTLY APPLIED** | The committed speeds (0.81/0.8) are now in SRS 3.2 as committed values. The new invariant "the player is always faster" (enforced by the loader) changes a requirement: decision needed |
-| R3 FR-G-17 start cells | **NO CHANGE NEEDED** | 12 start cells, all at least 20 cells from every exit, chosen at random: this satisfies FR-G-17 as written. The 4/4/4 balance is an addition, not a contradiction |
-| R4 FR-G-20 Minotaur start | **DECISION NEEDED** | Implemented within `start_radius` 6 of the centre, a narrower set than the SRS's "walkable cells outside every safe zone" |
-| R5 FR-M-03 patrol | **DECISION NEEDED** | The ML Minotaur waits on the predicted path; the rule-based one patrols |
+| R1 FR-G-03 active exit | **APPLIED** (owner's instruction, 2026-12-14) | SRS now: the exit furthest from the player's start cell is active. It still varies from game to game (start cells shared 4/4/4) |
+| R2 FR-G-06 speeds | **APPLIED** (owner's instruction, 2026-12-14) | Committed speeds in SRS 3.2 (earlier), and now the invariant: the player is always faster; the loader rejects `player.speed <= minotaur.speed` |
+| R3 FR-G-17 start cells | **APPLIED** (owner's instruction, 2026-12-14) | Already satisfied; the SRS now also states the 12 cells and the 4/4/4 balance |
+| R4 FR-G-20 Minotaur start | **APPLIED** (owner's instruction, 2026-12-14) | SRS adds `minotaur.start_radius` (6 cells of the maze centre) |
+| R5 FR-M-03 patrol | **APPLIED** (owner's instruction, 2026-12-14) | SRS: the ML Minotaur moves to the predicted path; the rule-based one patrols |
 | R6 Appendix E `end.minotaur` | **APPLIED** | Documentation correction |
-| R7 FR-M-07 training data | **DECISION NEEDED** | `model-p4c-r2` was trained on simulated games. Tied to R12 |
+| R7 FR-M-07 training data | **APPLIED** (owner's instruction, 2026-12-14) | SRS: Elasticsearch dataset runs, or games simulated under the committed config; the metadata records which. `model-p4c-r2` was trained on simulated games |
 | R8 FR-M-18 | **NO CHANGE NEEDED** | 10/10 checkpoints |
 | R9 SRS 3.2 values | **APPLIED** | Committed-value column added; starting values kept |
-| R10 FR-M-13 / FR-G-14 tag | **APPLIED; owner confirmation open** | Extends the requirement text. See [FR-M-13 and FR-M-14](#fr-m-13-and-fr-m-14-exact-wording) |
-| R11 FR-M-14 trigger paths | **APPLIED; owner confirmation open** | Extends the requirement text. See [FR-M-13 and FR-M-14](#fr-m-13-and-fr-m-14-exact-wording) |
+| R10 FR-M-13 / FR-G-14 tag | **APPLIED; confirmed by the owner (2026-12-14)** | See [FR-M-13 and FR-M-14](#fr-m-13-and-fr-m-14-exact-wording) |
+| R11 FR-M-14 trigger paths | **APPLIED; confirmed by the owner (2026-12-14)** | See [FR-M-13 and FR-M-14](#fr-m-13-and-fr-m-14-exact-wording) |
 | R12 nightly 02:00 | **DECIDED (owner, 2026-12-14): stays suspended** | The production model stays `model-p4c-r2`; automatic replacement by a nightly model is not authorised. The cron line is commented out (`621d84d`). FR-M-14's 02:00 run is therefore **not met, by decision**. It failed every night at Train because `model/config.yaml` (frozen) lists only Phase 3 datasets. Re-enabling it would need Phase 4c datasets and a new decision |
-| R13 FR-D-15 trainer as a Job | **DECISION NEEDED** | The trainer runs as a container in the model pipeline. There is no Kubernetes Job in the cluster, and CR-05 lists "Job" among the objects that cover it |
-| R14 NFR-05 wording | **DECISION NEEDED** (low risk) | The live tests refused no game start (A6: 0 refused, 0 dropped), but a start sent to a draining pod can still be refused with 1013 |
+| R13 FR-D-15 trainer as a Job | **APPLIED** (owner's instruction, 2026-12-14) | SRS: the trainer runs as a container in the model pipeline; CR-05 no longer lists a Job |
+| R14 NFR-05 wording | **APPLIED** (owner's instruction, 2026-12-14) | SRS: zero games in progress dropped; a start refused by a draining pod (1013) is reported separately. Measured: 0 refused, 0 dropped (2026-12-11 and 2026-12-14) |
 | R15 NFR-04 window | **DECIDED (owner, 2026-12-14): MET** | NFR-04 is verified over a sustained load run of at least 10 minutes, with the whole-run ±20 % criterion unchanged. From Elasticsearch, every request and every pod: +13.9 % and +16.3 % in two 1,800-game runs of about 13 minutes ([PHASE5_GATE.md](PHASE5_GATE.md#load-balancing)). A shorter run can fail: the two starting pods carry the whole load for the 23–38 s before the HPA has scaled up, so their excess shrinks only as the run gets longer. Every 10 s slice is within 2.4 %. ELK must be up for the load test, because pod logs rotate |
 | R16 per-request balancing | **RESOLVED** | ingress-nginx balances each decision (SRS 5 and Appendix D corrected). The ExternalName Service it first used was removed (AVD-KSV-0108) |
-| R17 NFR-12 RAM | **DECISION NEEDED** | The WSL VM is 7.4 GiB (`.wslconfig` empty). Everything, ELK included, ran within it on 2026-12-14, with about 2.5 GB available during the load test |
-| R18 Appendix C ngrok unit | **DECISION NEEDED** | The running unit differs from Appendix C |
+| R17 NFR-12 RAM | **APPLIED** (owner's instruction, 2026-12-14) | SRS: the stack runs inside the 7.4 GiB WSL VM on the 16 GB host, as measured on 2026-12-14. `.wslconfig` stays optional (A13) |
+| R18 Appendix C ngrok unit | **APPLIED** (owner's instruction, 2026-12-14) | Appendix C now shows the running unit (`Restart=always`); the `jenkins` role verifies it and can install the hardened variant (opt-in) |
 | R19 Trivy | **NO CHANGE NEEDED** | |
-| R20 notification | **NO CHANGE NEEDED** | The build log and archived `notification.json` notify; Telegram is optional |
-| R21 CR-11 demo change | **DECISION NEEDED** | A faster-Minotaur demo needs a measured setting |
-| R22 SRS 10.2 pipeline time | **MET** | App builds 12–19: 133–210 s, under 5 minutes |
+| R20 notification | **APPLIED** (owner's instruction, 2026-12-14) | SRS 6.2 step 13: build log and archived `notification.json`; Telegram when configured |
+| R21 CR-11 demo change | **APPLIED** (owner's instruction, 2026-12-14) | SRS: the demo pushes a measured change, 0.7/0.71 (a visibly slower Minotaur, 49.5 %) |
+| R22 SRS 10.2 pipeline time | **MET** | App builds 12–20: 130–210 s, under 5 minutes |
 
 ## FR-M-13 and FR-M-14: exact wording
 
 Both were applied to `SRS.md` with the documentation corrections. Unlike the
-others, each adds a case to the requirement, so they are set out here, for
-the owner to confirm or revert.
+others, each adds a case to the requirement, so they are set out here.
+The project owner confirmed both on 2026-12-14.
 
 | Requirement | Before | Now |
 |---|---|---|

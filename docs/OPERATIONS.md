@@ -104,7 +104,7 @@ so the checks still run; every write is skipped.
 | No build starts on push | ngrok down, or the job never ran once (`githubPush` registers on the first run) | `systemctl status ngrok`; GitHub Recent deliveries; run the job once by hand |
 | App pipeline fails at "Fun check" with about 28 % | Production serves the rule-based Minotaur under the Phase 4c rules | Promote `model-p4c-r2` first (APPROVALS A3). Never change the band |
 | Model build UNSTABLE: "gameplay configuration … decisions fall back" | Game build and model image have different `config_hash` | Run the app pipeline. It rebuilds game and minotaur with one configuration |
-| Nightly model build fails at Train with a rules/maze mismatch | `model/config.yaml` lists Phase 3 dataset runs | Team decision ([SRS_RECONCILIATION.md](SRS_RECONCILIATION.md) R12). `DATA_SOURCE=simulate` for a manual run |
+| Nightly model build fails at Train with a rules/maze mismatch | `model/config.yaml` lists Phase 3 dataset runs | The 02:00 schedule is suspended by the owner's decision ([SRS_RECONCILIATION.md](SRS_RECONCILIATION.md) R12); a hand-started train build still fails this way. `DATA_SOURCE=simulate` for a manual run |
 | HPA `TARGETS <unknown>` | metrics-server not ready, or no CPU request | `minikube addons enable metrics-server`; `kubectl top pods`. Requests are set in `k8s/minotaur.yaml` |
 | HPA does not go above 2 under load | Load not reaching minotaur (fallbacks?), or CPU below 35 % | `ops/watch-scaling.sh`; check `fallback` events; check that games run (bots output) |
 | HPA reacts about a minute late | metrics-server back at `--metric-resolution=60s` (after `minikube start`) | `kubectl -n kube-system get deploy metrics-server -o jsonpath='{..args}'`; run the `minikube` tag (start-up step 2) |
