@@ -57,8 +57,13 @@ step() { log "== $*"; }
 status=0
 
 step "1. test stages"
+# The frontend's base image, as in the Jenkinsfile (NGINX_IMAGE).
+export NGINX_IMAGE="${NGINX_IMAGE:-nginx:1.30-alpine}"
 for image in mazecore game minotaur frontend simbots model; do
-    if docker build --output type=cacheonly -f "$src/$image/Dockerfile" --target test "$src" > "$out/test-$image.log" 2>&1; then
+    args=()
+    [ "$image" = frontend ] && args=(--build-arg "NGINX_IMAGE=$NGINX_IMAGE")
+    if docker build --output type=cacheonly "${args[@]}" -f "$src/$image/Dockerfile" --target test "$src" \
+        > "$out/test-$image.log" 2>&1; then
         echo "test $image: PASS"
     else
         echo "test $image: FAIL (see $out/test-$image.log)"; status=1

@@ -99,7 +99,7 @@ A local build serves the rule-based Minotaur unless a model is placed in
 for p in mazecore features game minotaur simbots model; do
   (cd $p && uv sync && uv run pytest -q && uv run ruff check . && uv run ruff format --check .)
 done
-docker build --output type=cacheonly -f frontend/Dockerfile --target test .   # JS tests + nginx -t
+docker build --output type=cacheonly -f frontend/Dockerfile --build-arg NGINX_IMAGE=nginx:1.30-alpine --target test .   # JS tests + nginx -t
 python3 -m unittest discover -s elk/test                                       # ELK config as code
 ops/clean-rebuild.sh                                                           # everything, from a clean copy
 ```

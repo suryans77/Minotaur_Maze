@@ -88,6 +88,12 @@ pipeline {
         FRONTEND_IMAGE = "${DOCKERHUB_NAMESPACE}/frontend:${TAG}"
         // Built for the integration test only; never pushed or deployed.
         SIMBOTS_IMAGE  = "${DOCKERHUB_NAMESPACE}/simbots:${TAG}"
+        // The frontend's base image, passed to frontend/Dockerfile's NGINX_IMAGE
+        // argument. Its default, nginx:1.27-alpine, is Alpine 3.21, past end of
+        // support, with 3 critical CVEs (docs/PHASE5_GATE.md, Trivy). The
+        // frontend builds use --pull, so each build gets the newest patch
+        // release of this tag (the Dockerfile itself is frozen: no apk upgrade).
+        NGINX_IMAGE    = 'nginx:1.30-alpine'
 
         // The Ingress, reached through the minotaur-ingress-forward systemd unit.
         APP_URL = 'http://localhost:8081/'
@@ -178,7 +184,7 @@ pipeline {
                 // JS syntax, the input unit tests, and nginx -t on the config.
                 stage('Check frontend') {
                     steps {
-                        sh 'docker build --output type=cacheonly -f frontend/Dockerfile --target test .'
+                        sh 'docker build --pull --output type=cacheonly -f frontend/Dockerfile --build-arg NGINX_IMAGE="$NGINX_IMAGE" --target test .'
                     }
                 }
                 // Static checks of elk/ in Git: lifecycle policy and templates,
@@ -270,7 +276,7 @@ pipeline {
                 }
                 stage('Build frontend') {
                     steps {
-                        sh 'docker build -f frontend/Dockerfile --build-arg BUILD_NUMBER="$TAG" -t "$FRONTEND_IMAGE" .'
+                        sh 'docker build --pull -f frontend/Dockerfile --build-arg NGINX_IMAGE="$NGINX_IMAGE" --build-arg BUILD_NUMBER="$TAG" -t "$FRONTEND_IMAGE" .'
                     }
                 }
                 stage('Build simbots') {
