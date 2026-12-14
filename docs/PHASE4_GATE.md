@@ -1186,12 +1186,13 @@ has only the push trigger.
 | #12 | UNSTABLE | After model build #1: fun check 56.67 % PASS, deployed, smoke test passed. UNSTABLE only because `app_deployed` could not reach ELK (stopped then) |
 | #13, #14 | UNSTABLE | Same reason. #14 deployed the NFR-04 fix (`9ef0ed2`) |
 | #15 | **SUCCESS** | With ELK up; `app_deployed` and `pipeline_run` recorded |
-| #16–#19 | **SUCCESS** | 2026-12-14: Ansible check-mode fix, gate docs, the AVD-KSV-0108 change, the HPA step, `nginx:1.30-alpine`, the CPU limit. #19 (`6756b7b`) is live |
+| #16–#19 | **SUCCESS** | 2026-12-14: Ansible check-mode fix, gate docs, the AVD-KSV-0108 change, the HPA step, `nginx:1.30-alpine`, the CPU limit |
+| #20 | **SUCCESS** | `ea00a2f` (documentation only): the deployed build at project close |
 
 **Deployed state (2026-12-14).**
 
 - `game`, `frontend` and `minotaur` run the latest app build's images
-  (`:19` at the time of writing), 2 Ready pods each at rest; HPA 2–10 and
+  (`:20`, commit `ea00a2f`, at project close), 2 Ready pods each at rest; HPA 2–10 and
   three PDBs.
 - The app pipeline's "Production model" stage copies the model that
   production serves into its `minotaur` image. So each `minotaur:<build>` carries

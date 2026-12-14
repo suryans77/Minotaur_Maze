@@ -1,5 +1,10 @@
 # Phase 6 gate review: harden and rehearse
 
+**Project status (2026-12-14): IMPLEMENTATION COMPLETE, DEPLOYMENT
+VERIFIED.** App build #20 (`ea00a2f`) is live with `model-p4c-r2`. The
+remaining obligations are the human tasks H1–H3 and H6 and the open SRS
+decisions ([CHECKLIST.md](CHECKLIST.md)).
+
 Checked on **2026-12-11**, with live results added on 2026-12-14. The game
 and the model are frozen. Phase 6 here covers documentation, a clean
 rebuild, notifications, the drift experiment's preparation, a dashboard
@@ -45,7 +50,7 @@ unchanged.
 | One pod at 40 games | p95 162.7 ms at 0.5 CPU → **5.4 ms** at the new 1000m limit | [PHASE5_GATE.md](PHASE5_GATE.md#single-pod-latency) |
 | Frontend CVEs | 3 CRITICAL, 77 HIGH → **0 CRITICAL, 3 HIGH** on `nginx:1.30-alpine`. The 3 HIGH wait for an upstream BusyBox rebuild | [PHASE5_GATE.md](PHASE5_GATE.md#image-scanning-nfr-08-srs-62-step-9) |
 | AVD-KSV-0108 | **Gone**: no ExternalName Service; the game calls the ingress controller by its DNS name | `k8s/minotaur-decide.yaml` |
-| Nightly training | Failed every night at Train → **suspended**. FR-M-14's 02:00 run is not met until the team decides (R12) | `Jenkinsfile.model` |
+| Nightly training | Failed every night at Train → **suspended**. Kept suspended by the owner's decision; FR-M-14's 02:00 run is not met (R12) | `Jenkinsfile.model` |
 | SRS | Documentation corrections only; requirement changes still need decisions | [SRS_RECONCILIATION.md](SRS_RECONCILIATION.md) |
 
 ### Clean rebuild (2026-12-11)

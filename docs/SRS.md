@@ -93,6 +93,15 @@ Corrections of fact only: each row describes behaviour that is already implement
 | FR-M-13, FR-G-14 | Model image tagged `model-<build>`; model label `model-<build>` | A trained model: `model-<build>`. An approved model promoted unchanged (`Jenkinsfile.model`, `MODE=promote`): tagged with its own `model_version`, e.g. `model-p4c-r2`. In both cases the UI model label equals the deployed model's `model_version` | Model build 5; `ops/verify-model.sh` |
 | FR-M-14, Section 6.3 | Runs on a push that changes `model/` | Also on a push that changes `features/` (the shared feature module, FR-M-23). A push that adds or changes `model/approved/<version>/` runs the promote mode instead of training | `Jenkinsfile.model`, Checkout stage |
 
+The FR-M-13 and FR-M-14 rows do more than correct a fact: they add a case to each requirement's text (a promoted model's tag; two more trigger paths). The exact wording and what it implies are in `docs/SRS_RECONCILIATION.md` (R10, R11). They stay applied, flagged for the owner's confirmation.
+
+### Decisions recorded by the project owner (2026-12-14)
+
+| ID | Decision | Effect |
+|---|---|---|
+| NFR-04 | Verified over a sustained load run of at least 10 minutes, with the whole-run ±20 % criterion unchanged | Met: +13.9 % and +16.3 % over two runs of about 13 minutes. A shorter run can fail, because the starting pods carry the whole load for the 23–38 s before the HPA has scaled up (`docs/PHASE5_GATE.md`) |
+| FR-M-14 (02:00), Section 6.3 | The nightly schedule stays suspended. The production model stays `model-p4c-r2`; automatic replacement by a nightly model is not authorised | FR-M-14's 02:00 run is **not met**, by decision. Push-triggered builds still run |
+
 ## 1. Introduction
 
 ### 1.1 Purpose
@@ -477,7 +486,7 @@ The system must stay responsive at 40 concurrent games on a single 16 GB host, d
 | NFR-01 | Performance | Minotaur decision p95 under 20 ms at 40 concurrent games | Bot-runner load test; Kibana latency panel |
 | NFR-02 | Performance | Game state broadcast at 10 ticks/s with jitter under 20 ms on the local network | Client-side tick timing log |
 | NFR-03 | Scalability | A load of 40 sim-bot games triggers the HPA to add minotaur pods, and latency returns under target within 2 minutes | `kubectl get hpa -w` during load test |
-| NFR-04 | Scalability | Requests spread across all minotaur pods within ±20% of the mean | Kibana requests-per-pod panel |
+| NFR-04 | Scalability | Requests spread across all minotaur pods within ±20% of the mean | Kibana requests-per-pod panel, over a sustained load run of at least 10 minutes (owner decision, 2026-12-14) |
 | NFR-05 | Availability | Zero failed requests and zero dropped games during an app or model rollout | A curl loop plus 10 bot games running through a deploy |
 | NFR-06 | Availability | Killing any one game or minotaur pod causes no visible outage | `kubectl delete pod` during play |
 | NFR-07 | Security | No plaintext secret in Git, Jenkinsfiles, images or manifests | gitleaks in the pipeline; manual repo search |

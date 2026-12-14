@@ -1,5 +1,18 @@
 # Project checklist (live)
 
+## Project status: IMPLEMENTATION COMPLETE, DEPLOYMENT VERIFIED (2026-12-14)
+
+- **Deployed:** app build **#20**, commit `ea00a2f`: `game`, `minotaur` and
+  `frontend` at `:20`. Model **`model-p4c-r2`** (`model.txt` `fa5c9d9d…`),
+  checked in every pod by `ops/verify-model.sh` after build 20 and again
+  after the 2026-12-14 rollback test.
+- The engineering work is closed. The automated Phase 4–6 gates pass, with
+  the limitations listed below. Owner decisions are recorded in `SRS.md`;
+  the rest stay open in [SRS_RECONCILIATION.md](SRS_RECONCILIATION.md).
+- Human deliverables are **not** complete: H1–H3 and H6 remain (below).
+- Later commits on `main` that only change documentation are not deployed;
+  a push would start app build #21.
+
 Updated **2026-12-14**. Every row says what evidence exists. A gate counts as
 passed only with a runtime result; an implementation or a dry run is not
 enough. Statuses: PASS, FAIL, PENDING APPROVAL, PENDING USER ACTION, HUMAN
@@ -22,15 +35,15 @@ TASK, NOT RUN.
 | **P4 G6**: fallback | **PASS** (Compose and Minikube) | `fallback-20261211T164402Z`: minotaur at 0, 12/12 games complete, 770 `error` fallbacks |
 | **P4 latency**: p95 < 20 ms | **PASS** | Pipeline gate p95 2.954 ms (model #5, 0.5 CPU); on the cluster under 1,800 games p95 2.67 ms and 3.16 ms (`load-20261214T115056Z`, `load-20261214T121130Z`). One pod alone at 40 games: p95 5.4 ms at the 1-CPU limit (`latency-20261214`); it was 162.7 ms at the old 0.5 CPU |
 | **P5**: scales to ≥ 6 pods, p95 < 20 ms | **PASS** | `load-20261214T115056Z` and `load-20261214T121130Z`: 2 → 10 pods (10 Ready 35 s after the start in run B), p95 2.67 / 3.16 ms, 1,800/1,800 games each. Earlier `load-20261211T163232Z`: 2 → 10, p95 2.62 ms |
-| **P5**: requests spread within ±20 % | **PASS** (whole run, every pod, Elasticsearch) | Run A worst +13.9 %, run B worst +16.3 %; every 10 s slice within 2.4 %. History: +172.4 % FAIL before A5b (`load-20261211T162021Z`); +44 % whole-run FAIL after it (`load-20261211T163232Z`), fixed by faster scale-up (`bab3e9c`). A run shorter than about 6 minutes still fails the whole-run reading: SRS_RECONCILIATION R15 |
-| **P5**: zero dropped games during a deploy | **PASS** | `zdt-game-*`, `zdt-minotaur-*`, `zdt-frontend-*`: 12/12 games, 0 dropped, 0 refused, 200/200 polls |
-| **P5**: rollback in one command | **PASS** | `rollback-20261211T160605Z`: undo to the rule-based `:8` and back, about 10 s each |
+| **P5**: requests spread within ±20 % | **PASS** (whole run, every pod, Elasticsearch; sustained run ≥ 10 min, owner decision R15) | Run A worst +13.9 %, run B worst +16.3 %; every 10 s slice within 2.4 %. History: +172.4 % FAIL before A5b (`load-20261211T162021Z`); +44 % whole-run FAIL after it (`load-20261211T163232Z`), fixed by faster scale-up (`bab3e9c`). A run shorter than about 6 minutes still fails the whole-run reading: SRS_RECONCILIATION R15 |
+| **P5**: zero dropped games during a deploy | **PASS** (2026-12-11; re-run on build 20, 2026-12-14) | `zdt-*-20261211*` and `zdt-*-20261214*`: 12/12 games each, 0 dropped, 0 refused, every poll 200; no `error` fallback in Elasticsearch |
+| **P5**: rollback in one command | **PASS** (2026-12-11; re-run 2026-12-14) | `rollback-20261211T160605Z`: undo to the rule-based `:8` and back, about 10 s each. `rollback-20261214T140152Z`: `:20` → `:19` → `:20`, about 60 s each with 8 pods; model checksum verified after |
 | **P5**: no plaintext secrets; Vault | **PASS** | gitleaks 0. `ops/leak-check.sh --jenkins 10` (2026-12-14): 0 hits. `vault.yml` encrypted in Git (`87b022f`); Jenkins credential `ansible-vault-password` used by model builds #1 and #5 |
 | **P5**: seven Ansible roles from a short `site.yml` | **PASS** | `a14-20261214T105658Z`: `site.yml --check --diff` with the vault, `ok=51 changed=0 failed=0`, every role |
 | **P6**: docs, diagrams, traceability, reconciliation, demo pack | **PASS** (written and cross-checked) | `docs/`. `SRS.md` carries documentation corrections only; the requirement changes in SRS_RECONCILIATION are DECISION NEEDED |
 | **P6**: clean-machine rebuild | **PASS** (isolated stack); fresh machine **NOT RUN** | `clean-rebuild-20261211T140822Z` |
 | **P6**: notifications | **PASS** (build log and archive); Telegram **PENDING USER ACTION** (optional, A12) | `ci/notify.sh` output in every console since app #11 |
-| **P6**: drift experiment | **PENDING APPROVAL** (it trains a separate model) | `drift-20261211T141143Z/PLAN.md` |
+| **P6**: drift experiment | **DEFERRED**, not run (it trains a separate model) | `drift-20261211T141143Z/PLAN.md` |
 | **P6**: playtest, cross-explain, rehearsals, screenshots | **HUMAN TASK** (H1–H3, H6) | Procedures and evidence templates in HUMAN_TASKS. H4 video: not required. H5 commits by all: reported complete by the owner, not checked here |
 
 ## Completed and verified
@@ -44,9 +57,9 @@ TASK, NOT RUN.
 - The 226 frozen gameplay and ML files are byte-identical to the baseline
   (`frozen_baseline.sha256`). The approved `model.txt` is `fa5c9d9d…`.
 - All three Jenkinsfiles pass Jenkins' own validator.
-- Both jobs ran live: `minotaur-maze` #10–#19, `minotaur-model` #1–#10.
-  App #16–#19 were SUCCESS; #19 (`6756b7b`) is live: `game`, `minotaur` and
-  `frontend` at `:19`. Model #7, #9 and #10 were NOT_BUILT, correctly,
+- Both jobs ran live: `minotaur-maze` #10–#20, `minotaur-model` #1–#11.
+  App #16–#20 were SUCCESS; #20 (`ea00a2f`, documentation on top of #19) is live: `game`, `minotaur` and
+  `frontend` at `:20`. Model #7, #9, #10 and #11 were NOT_BUILT, correctly,
   because nothing under `model/` or `features/` changed. After #17,
   `ops/verify-model.sh model-p4c-r2` passed every check.
 - Final audit, 2026-12-14 (`ops/out/final-audit-20261214T110718Z`, repeated
@@ -75,12 +88,13 @@ TASK, NOT RUN.
 
 | Item | State |
 |---|---|
+| A minotaur rollout scales the HPA up for a few minutes | New pods' start-up CPU counts against the 50m request: 2 → 3 → 8 during the 2026-12-14 rollouts, back to 2 after the 180 s stabilisation. Harmless; a larger CPU request would avoid it |
 | NFR-04 over a short load run | A run shorter than about 6 minutes fails the whole-run reading: the two starting pods carry the load for the 23–38 s until scale-up. The balancer itself is even in every 10 s slice. SRS_RECONCILIATION R15 |
 | App builds #10, #11 | FAILURE at the fun check (30.0 % against the rule-based production model), before the model was promoted. Expected ordering, nothing deployed |
 | App builds #12–#14 | UNSTABLE: `app_deployed` could not reach ELK while it was stopped. #15 SUCCESS |
 | Model build #1 | UNSTABLE by design: game and model config hashes differed until app #12 |
 | Model build #2 | FAILURE: a push ran train mode (fixed in `e274b6a`) |
-| Nightly `MODE=train` (FR-M-14, 02:00) | **Suspended, not met.** It failed at Train: `model/config.yaml` (frozen) lists only Phase 3 datasets. Push-triggered builds still run. A team decision (SRS_RECONCILIATION R12) |
+| Nightly `MODE=train` (FR-M-14, 02:00) | **Suspended by the owner's decision (R12); not met.** It failed at Train: `model/config.yaml` (frozen) lists only Phase 3 datasets. `model-p4c-r2` stays in production; no automatic replacement. Push-triggered builds still run |
 | Frontend image | 3 HIGH: one BusyBox CVE (CVE-2026-140044) in `nginx:1.30-alpine`, fixed in 1.37.0-r32 but not yet in the upstream image. `docker build --pull` takes it when it is |
 | game and minotaur images | 58 HIGH each from `python:3.11-slim` (Debian 13.8); 11 have Debian fixes not yet in the upstream image (checked 2026-12-14). The Dockerfiles are frozen |
 | ansible-lint | 15 `var-naming[no-role-prefix]` findings in `k8s_cluster`, pre-existing, unchanged |
@@ -89,9 +103,11 @@ TASK, NOT RUN.
 
 ## Still open
 
-- **PENDING APPROVAL:** drift experiment (deferred); the SRS requirement
-  decisions in SRS_RECONCILIATION (R1, R2, R4, R5, R7, R12–R15, R17, R18,
-  R21); A13 (`.wslconfig`, optional).
+- **DECIDED (owner, 2026-12-14):** R12 (nightly stays suspended), R15
+  (NFR-04 over a sustained run of at least 10 minutes).
+- **OPEN DECISIONS:** R1, R2, R4, R5, R7, R13, R14, R17, R18, R21; owner
+  confirmation of R10/R11 (FR-M-13, FR-M-14 wording).
+- **DEFERRED:** drift experiment. **OPTIONAL:** A13 (`.wslconfig`).
 - **WAITING ON UPSTREAM:** the BusyBox fix in `nginx:1.30-alpine` and the
   Debian fixes in `python:3.11-slim`.
 - **PENDING USER ACTION:** A12 Telegram credentials (optional).

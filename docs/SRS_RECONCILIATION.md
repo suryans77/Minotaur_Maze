@@ -7,7 +7,9 @@ section "Documentation corrections, Phases 4–6 (2026-12-14)" lists each
 one. They describe behaviour that is implemented, committed and verified,
 and none changes what a requirement asks for. Every other item stays a
 proposal: it would change a requirement's meaning, so it needs the team's
-decision.
+decision. The project owner decided R12 and R15 on 2026-12-14 (recorded
+in `SRS.md`, "Decisions recorded by the project owner"). The items still
+marked DECISION NEEDED are open: no answer has been assumed for them.
 
 | # | Status | Notes |
 |---|---|---|
@@ -20,12 +22,12 @@ decision.
 | R7 FR-M-07 training data | **DECISION NEEDED** | `model-p4c-r2` was trained on simulated games. Tied to R12 |
 | R8 FR-M-18 | **NO CHANGE NEEDED** | 10/10 checkpoints |
 | R9 SRS 3.2 values | **APPLIED** | Committed-value column added; starting values kept |
-| R10 FR-M-13 / FR-G-14 tag | **APPLIED** | Documentation correction: an approved model promoted unchanged keeps its own version as tag and label |
-| R11 FR-M-14 trigger paths | **APPLIED** | `features/` and `model/approved/` added |
-| R12 nightly 02:00 | **DECISION NEEDED; schedule suspended** | Every nightly run failed at Train: `model/config.yaml` (frozen) lists only Phase 3 datasets, and a nightly model that passed its gates would replace the approved `model-p4c-r2`. The cron line is commented out (`621d84d`), so FR-M-14's 02:00 run is **not met** until the team records Phase 4c datasets, lists them, and decides whether a nightly model may replace the approved one |
+| R10 FR-M-13 / FR-G-14 tag | **APPLIED; owner confirmation open** | Extends the requirement text. See [FR-M-13 and FR-M-14](#fr-m-13-and-fr-m-14-exact-wording) |
+| R11 FR-M-14 trigger paths | **APPLIED; owner confirmation open** | Extends the requirement text. See [FR-M-13 and FR-M-14](#fr-m-13-and-fr-m-14-exact-wording) |
+| R12 nightly 02:00 | **DECIDED (owner, 2026-12-14): stays suspended** | The production model stays `model-p4c-r2`; automatic replacement by a nightly model is not authorised. The cron line is commented out (`621d84d`). FR-M-14's 02:00 run is therefore **not met, by decision**. It failed every night at Train because `model/config.yaml` (frozen) lists only Phase 3 datasets. Re-enabling it would need Phase 4c datasets and a new decision |
 | R13 FR-D-15 trainer as a Job | **DECISION NEEDED** | The trainer runs as a container in the model pipeline. There is no Kubernetes Job in the cluster, and CR-05 lists "Job" among the objects that cover it |
 | R14 NFR-05 wording | **DECISION NEEDED** (low risk) | The live tests refused no game start (A6: 0 refused, 0 dropped), but a start sent to a draining pod can still be refused with 1013 |
-| R15 NFR-04 window | **MET as written, for a sustained run; DECISION NEEDED** on duration | Read from Elasticsearch (the Kibana panel's source) over every request of the whole run, every pod: within ±20 % in two 1,800-game runs (+13.9 %, +16.3 %; [PHASE5_GATE.md](PHASE5_GATE.md#load-balancing)). The two starting pods carry all the load until scale-up (23–38 s), so a run shorter than about 6 minutes still fails the whole-run reading. Every 10 s slice is within 2.4 %. Decision: state the measurement window, e.g. "over a sustained load of at least 10 minutes", or "per interval at constant replica count". The original steady-window proposal below is no longer needed for a long run. ELK is no longer optional for the load test: pod logs rotate |
+| R15 NFR-04 window | **DECIDED (owner, 2026-12-14): MET** | NFR-04 is verified over a sustained load run of at least 10 minutes, with the whole-run ±20 % criterion unchanged. From Elasticsearch, every request and every pod: +13.9 % and +16.3 % in two 1,800-game runs of about 13 minutes ([PHASE5_GATE.md](PHASE5_GATE.md#load-balancing)). A shorter run can fail: the two starting pods carry the whole load for the 23–38 s before the HPA has scaled up, so their excess shrinks only as the run gets longer. Every 10 s slice is within 2.4 %. ELK must be up for the load test, because pod logs rotate |
 | R16 per-request balancing | **RESOLVED** | ingress-nginx balances each decision (SRS 5 and Appendix D corrected). The ExternalName Service it first used was removed (AVD-KSV-0108) |
 | R17 NFR-12 RAM | **DECISION NEEDED** | The WSL VM is 7.4 GiB (`.wslconfig` empty). Everything, ELK included, ran within it on 2026-12-14, with about 2.5 GB available during the load test |
 | R18 Appendix C ngrok unit | **DECISION NEEDED** | The running unit differs from Appendix C |
@@ -33,6 +35,38 @@ decision.
 | R20 notification | **NO CHANGE NEEDED** | The build log and archived `notification.json` notify; Telegram is optional |
 | R21 CR-11 demo change | **DECISION NEEDED** | A faster-Minotaur demo needs a measured setting |
 | R22 SRS 10.2 pipeline time | **MET** | App builds 12–19: 133–210 s, under 5 minutes |
+
+## FR-M-13 and FR-M-14: exact wording
+
+Both were applied to `SRS.md` with the documentation corrections. Unlike the
+others, each adds a case to the requirement, so they are set out here, for
+the owner to confirm or revert.
+
+| Requirement | Before | Now |
+|---|---|---|
+| FR-M-13 | "A model that passes all gates shall be baked into a `minotaur` image tagged `model-<build>` and rolled out to Kubernetes" | "…tagged `model-<build>` (an approved model promoted unchanged: its own `model_version`) and rolled out to Kubernetes" |
+| FR-G-14 acceptance | "…and `model-<build>` of the deployed model image from Phase 4" | "…and from Phase 4 the deployed model's version: `model-<build>`, or an approved model's own version (FR-M-13)" |
+| FR-M-14 | "The model pipeline shall run on every push that changes `model/`, and on a schedule at 02:00" | "…on every push that changes `model/` or `features/`, and on a schedule at 02:00. A push under `model/approved/` promotes that approved model instead of training" |
+
+**What this implies.**
+
+- **FR-M-13.** The production image is `minotaur:model-p4c-r2`, not
+  `model-<build>`. The UI label, the image tag and the model's
+  `model_version` agree, and the image still goes through every gate.
+  Re-tagging it `model-5` would make the label and the tag disagree, or
+  require changing the frozen artifact. Reverting the wording would make
+  the deployed system non-compliant without changing it.
+- **FR-M-14, `features/`.** The feature module is shared by training and
+  serving (FR-M-23), so a change to it re-runs the model gates. That means
+  more model builds, and no change to what a build checks.
+- **FR-M-14, `model/approved/`.** A model committed under `model/approved/`
+  can reach production **without being retrained by the pipeline**. It is
+  still re-measured by the quality, fun and latency gates, and refused if any
+  fails. That is how `model-p4c-r2` was deployed (model build 5). It also
+  means that whoever can push to `model/approved/` can propose a production
+  model, so that path needs the same review as code.
+- **FR-M-14, 02:00.** The wording is unchanged and the schedule is
+  suspended by decision (R12): that part is not met.
 
 ## The original proposal
 
