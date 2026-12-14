@@ -1,6 +1,6 @@
 // Minotaur Maze model pipeline (SRS 6.3, FR-M-13 to FR-M-15).
 //
-//   MODE=train (default; every push under model/ or features/, and 02:00):
+//   MODE=train (default; every push under model/ or features/, or by hand):
 //     data -> train -> gates (quality, fun, latency) -> verdict
 //       -> build minotaur:model-<build> -> scan -> push -> Ansible deploy
 //       -> verify -> model_deployed event
@@ -26,7 +26,17 @@
 //
 // Runs (FR-M-14): on a push that changes model/ or features/ (the GitHub
 // webhook starts every job; a push that changes neither ends at once as
-// NOT_BUILT), every night at 02:00, and by hand.
+// NOT_BUILT), and by hand.
+//
+// The 02:00 schedule of FR-M-14 is suspended (2026-12-14). A nightly run
+// trains from the dataset runs that model/config.yaml lists, and those were
+// recorded under the Phase 3 rules and maze: the trainer refuses them, so
+// every nightly build failed at Train. Re-listing Phase 4c datasets means
+// changing model/config.yaml, which is frozen, and a nightly model that
+// passed its gates would be deployed in place of the approved model-p4c-r2.
+// Restore the cron line below only after the team records Phase 4c datasets,
+// lists them, and decides that a nightly model may replace the approved one
+// (docs/SRS_RECONCILIATION.md, R12).
 //
 // Nothing is pushed or deployed unless every gate passes (SRS 4.4). A failed
 // gate fails the build in the "Gate verdict" stage with each gate's measured
@@ -78,7 +88,7 @@ pipeline {
 
     triggers {
         githubPush()
-        cron('0 2 * * *')
+        // cron('0 2 * * *')   // FR-M-14 schedule, suspended: see the header.
     }
 
     parameters {
