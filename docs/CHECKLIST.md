@@ -43,7 +43,14 @@ TASK, NOT RUN.
 - The 226 frozen gameplay and ML files are byte-identical to the baseline
   (`frozen_baseline.sha256`). The approved `model.txt` is `fa5c9d9d…`.
 - All three Jenkinsfiles pass Jenkins' own validator.
-- Both jobs ran live: `minotaur-maze` #10–#15, `minotaur-model` #1–#6.
+- Both jobs ran live: `minotaur-maze` #10–#16, `minotaur-model` #1–#7.
+  The last push (`50b557e`) built and deployed app #16 (SUCCESS). Model #7
+  was NOT_BUILT, correctly, because nothing under `model/` changed. After
+  #16, `ops/verify-model.sh model-p4c-r2` passed every check.
+- Final audit, 2026-12-14 (`ops/out/final-audit-20261214T110718Z`): every
+  suite at its baseline count; ruff, shellcheck and gitleaks clean;
+  kustomize renders 17 objects and the server dry run exits 0; leak check
+  0 hits; 226/226 frozen files match.
 - `main` is pushed (normal push, no force).
 - Live: the HPA, PDBs, `startupProbe`, `preStop`, 2-replica game and
   frontend, Trivy stage, notifications, promote mode, Service verification,
@@ -65,6 +72,7 @@ TASK, NOT RUN.
 | Nightly `MODE=train` from Elasticsearch | Will fail at Train: the recorded datasets are Phase 3 rules. A team decision (SRS_RECONCILIATION R12). Production is never touched by a failed train |
 | Frontend image | 3 CRITICAL CVEs from its Alpine 3.21.3 base image, which is past end of life. Pre-existing; the fix is a base-image update, your decision |
 | ansible-lint | 15 `var-naming[no-role-prefix]` findings in `k8s_cluster`, pre-existing, unchanged |
+| Trivy repository scan (report only) | 0 vulnerabilities. Misconfigurations: 4 HIGH, 14 MEDIUM, 10 LOW. The HIGH ones: `k8s/filebeat.yaml` KSV014 and KSV118 (the DaemonSet reads host logs as root), `mazecore/Dockerfile` DS002 (test-only base stage), and, new with the NFR-04 fix, `k8s/minotaur-lb.yaml` AVD-KSV-0108. That last check flags any ExternalName Service; this one names the in-cluster ingress controller, not an outside address |
 | After a WSL or Docker Desktop restart | Minikube must be started again by hand. See [OPERATIONS.md](OPERATIONS.md) |
 
 ## Still open
