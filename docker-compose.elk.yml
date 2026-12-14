@@ -58,13 +58,16 @@ services:
   setup:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.19.26
     container_name: minotaur-elk-setup
-    command: ["bash", "/usr/local/bin/elk-setup.sh"]
+    command: ["bash", "/opt/elk-setup/setup.sh"]
     environment:
       ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?ELASTIC_PASSWORD must be set in .env}
       KIBANA_SYSTEM_PASSWORD: ${KIBANA_SYSTEM_PASSWORD:?KIBANA_SYSTEM_PASSWORD must be set in .env}
       LOGSTASH_INTERNAL_PASSWORD: ${LOGSTASH_INTERNAL_PASSWORD:?LOGSTASH_INTERNAL_PASSWORD must be set in .env}
+    # Directories only, never single files: after a Docker Desktop or WSL
+    # restart, Docker Desktop's staged mount of a single file from WSL can go
+    # stale ("not a directory") and the container no longer starts.
     volumes:
-      - ./elk/setup/setup.sh:/usr/local/bin/elk-setup.sh:ro
+      - ./elk/setup:/opt/elk-setup:ro
     networks:
       - elk
     deploy:
@@ -84,8 +87,15 @@ services:
       LS_JAVA_OPTS: -Xms512m -Xmx512m
       # Referenced from the pipeline as ${LOGSTASH_INTERNAL_PASSWORD}.
       LOGSTASH_INTERNAL_PASSWORD: ${LOGSTASH_INTERNAL_PASSWORD:?LOGSTASH_INTERNAL_PASSWORD must be set in .env}
+    # Directories only (see setup): elk/logstash/config is mounted beside the
+    # image's own config directory, and logstash.yml is copied into place at
+    # start, so the image's jvm.options, log4j2 and pipelines.yml stay as they are.
+    entrypoint:
+      - sh
+      - -c
+      - cp /usr/share/logstash/config-repo/logstash.yml /usr/share/logstash/config/logstash.yml && exec /usr/local/bin/docker-entrypoint
     volumes:
-      - ./elk/logstash/config/logstash.yml:/usr/share/logstash/config/logstash.yml:ro
+      - ./elk/logstash/config:/usr/share/logstash/config-repo:ro
       - ./elk/logstash/pipeline:/usr/share/logstash/pipeline:ro
     ports:
       # Beats input for the in-cluster Filebeat DaemonSet. Localhost only, never
