@@ -9,10 +9,15 @@ for ``POST /decide`` and checks NFR-04: every pod that served the window
 handled within +-20 % of the mean share. Prints p50/p95/p99/max of the
 server-side ``latency_ms`` per pod and overall. Standard library only.
 
-Only pods that were Ready for the whole window should be compared: a pod the
-HPA added halfway through serves less by construction. ``--pods`` restricts
-the check to named pods; ``--min-requests`` drops pods with too few requests
-to judge (listed, never silently).
+The verdict compares every pod's total over the window. A pod the HPA added
+halfway through serves less by construction, so over a load run that
+includes a scale-up the totals measure how long each pod existed as well as
+the balancer. ``--intervals SECONDS`` adds a second view: the window is cut
+into slices, and each slice compares the pods that served from before it
+began until after it ended. That shows the balancer at every moment of the
+run, start-up and scale-down included. ``--pods`` restricts the check to
+named pods; ``--min-requests`` drops pods with too few requests to judge
+(listed, never silently).
 
 Exit status: 0 if the balance check passes, 1 if it fails, 2 if there is
 nothing to judge.
@@ -21,11 +26,13 @@ nothing to judge.
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import math
 import subprocess
 import sys
 from collections.abc import Iterable, Mapping
+from datetime import datetime
 from pathlib import Path
 
 TOLERANCE = 0.20  # NFR-04: within +-20 % of the even share
@@ -49,6 +56,18 @@ def decide_latencies(
     every event carries it) falls in [after, before): ISO strings in one
     format compare in time order.
     """
+    return [latency for _, latency in decide_events(lines, path, after, before)]
+
+
+def epoch(ts: str) -> float:
+    """Seconds since the epoch of an event ``ts`` such as 2026-12-11T16:32:37.834Z."""
+    return datetime.fromisoformat(ts).timestamp()  # Python >= 3.11 reads the Z
+
+
+def decide_events(
+    lines: Iterable[str], path: str = "/decide", after: str | None = None, before: str | None = None
+) -> list[tuple[str, float]]:
+    """(ts, latency_ms) of every ``http_request`` event for ``POST <path>``, as decide_latencies."""
     out = []
     for line in lines:
         line = line.strip()
@@ -66,7 +85,7 @@ def decide_latencies(
             and (after is None or str(event.get("ts", "")) >= after)
             and (before is None or str(event.get("ts", "")) < before)
         ):
-            out.append(float(event["latency_ms"]))
+            out.append((str(event.get("ts", "")), float(event["latency_ms"])))
     return out
 
 
@@ -109,6 +128,56 @@ def balance(per_pod: Mapping[str, list[float]], tolerance: float = TOLERANCE, mi
         "deviation": {pod: round(d, 4) for pod, d in deviation.items()},
         "pods": judged,
         "skipped": skipped,
+    }
+
+
+def interval_balance(
+    times: Mapping[str, list[float]], width: float, tolerance: float = TOLERANCE, min_mean: float = 50
+) -> dict:
+    """NFR-04 per slice of ``width`` seconds over the whole span of ``times``.
+
+    ``times`` maps each pod to the sorted epoch seconds of its requests. A
+    slice compares only the pods that served before it began and after it
+    ended, so a pod that joined or left inside the slice is not counted
+    against the others. Slices with fewer than two such pods, or fewer than
+    ``min_mean`` requests per pod (the start and the tail of a run, where a
+    few requests swing the percentages), are counted as skipped.
+    """
+    spans = {pod: t for pod, t in times.items() if t}
+    if not spans:
+        return {"passed": None, "reason": "no requests", "judged": 0, "skipped": 0, "slices": []}
+    start = min(t[0] for t in spans.values())
+    end = max(t[-1] for t in spans.values())
+    slices, worst = [], None
+    k = 0
+    while start + k * width < end:
+        a, b = start + k * width, start + (k + 1) * width
+        k += 1
+        pods = sorted(pod for pod, t in spans.items() if t[0] <= a and t[-1] >= b)
+        counts = {pod: bisect.bisect_left(spans[pod], b) - bisect.bisect_left(spans[pod], a) for pod in pods}
+        mean = sum(counts.values()) / len(counts) if counts else 0
+        entry = {"offset_s": round(a - start, 3), "pods": len(pods), "mean": round(mean, 1)}
+        if len(pods) < 2 or mean < min_mean:
+            entry["judged"] = False
+        else:
+            deviation = {pod: (n - mean) / mean for pod, n in counts.items()}
+            pod = max(deviation, key=lambda p: abs(deviation[p]))
+            entry.update(judged=True, worst_pod=pod, worst=round(deviation[pod], 4))
+            if worst is None or abs(entry["worst"]) > abs(worst["worst"]):
+                worst = entry
+        slices.append(entry)
+    judged = [s for s in slices if s["judged"]]
+    if not judged:
+        return {"passed": None, "reason": "no slice to judge", "judged": 0, "skipped": len(slices), "slices": slices}
+    return {
+        "passed": all(abs(s["worst"]) <= tolerance for s in judged),
+        "reason": (
+            f"worst slice +{worst['offset_s']:.0f}s ({worst['pods']} pods): {worst['worst_pod']} "
+            f"{worst['worst']:+.1%} of the mean {worst['mean']:.1f} (limit +-{tolerance:.0%})"
+        ),
+        "judged": len(judged),
+        "skipped": len(slices) - len(judged),
+        "slices": slices,
     }
 
 
@@ -156,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--before", help="only events with ts < this ISO time")
     parser.add_argument("--min-requests", type=int, default=1)
     parser.add_argument("--tolerance", type=float, default=TOLERANCE)
+    parser.add_argument("--intervals", type=float, metavar="SECONDS", help="also judge each slice of this width")
     parser.add_argument("--json-out", type=Path, help="also write the result as JSON")
     args = parser.parse_args(argv)
 
@@ -164,7 +234,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.from_dir
         else kubectl_logs(args.namespace, args.selector, args.since, args.pods)
     )
-    per_pod = {pod: decide_latencies(lines, after=args.after, before=args.before) for pod, lines in logs.items()}
+    events = {pod: decide_events(lines, after=args.after, before=args.before) for pod, lines in logs.items()}
+    per_pod = {pod: [latency for _, latency in e] for pod, e in events.items()}
     everything = [v for values in per_pod.values() for v in values]
     if not everything:
         print("no POST /decide http_request events found", file=sys.stderr)
@@ -188,6 +259,15 @@ def main(argv: list[str] | None = None) -> int:
     print(f"NFR-04 balance: {status}: {verdict['reason']}")
     if verdict["skipped"]:
         print(f"not judged (< {args.min_requests} requests): {', '.join(verdict['skipped'])}")
+    slices = None
+    if args.intervals:
+        times = {pod: sorted(epoch(ts) for ts, _ in e if ts) for pod, e in events.items()}
+        slices = interval_balance(times, args.intervals, args.tolerance)
+        status = {True: "PASS", False: "FAIL", None: "N/A"}[slices["passed"]]
+        print(
+            f"per {args.intervals:g} s slice: {status}: {slices['reason']}; "
+            f"{slices['judged']} slices judged, {slices['skipped']} skipped (start, tail, < 2 pods)"
+        )
 
     if args.json_out:
         args.json_out.write_text(
@@ -196,6 +276,7 @@ def main(argv: list[str] | None = None) -> int:
                     "per_pod": {pod: stats(v) for pod, v in per_pod.items()},
                     "overall": s,
                     "balance": verdict,
+                    "intervals": slices,
                 },
                 indent=2,
             )

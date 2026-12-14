@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import UTC
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -110,3 +111,59 @@ def test_idle_ready_pod_fails_when_every_pod_is_judged():
 
 def test_no_requests_at_all_cannot_be_judged():
     assert rd.balance({"a": [], "b": []}, min_requests=0)["passed"] is None
+
+
+def ticks(start, end, rate):
+    """Request times from start to end (s) at ``rate`` per second."""
+    return [start + i / rate for i in range(int((end - start) * rate))]
+
+
+def test_interval_view_ignores_a_pod_that_joined_inside_a_slice():
+    # Two pods from 0 s, a third from 25 s: per slice the balancer is even,
+    # although the third pod's total is far below the others'.
+    times = {"a": ticks(0, 60, 100), "b": ticks(0, 60, 100), "late": ticks(25, 60, 100)}
+    totals = rd.balance({pod: [1.0] * len(t) for pod, t in times.items()}, min_requests=0)
+    assert totals["passed"] is False
+    slices = rd.interval_balance(times, 10)
+    assert slices["passed"] is True
+    # The last slice is skipped: no pod served after the run ended.
+    assert [s["pods"] for s in slices["slices"]] == [2, 2, 2, 3, 3, 0]
+
+
+def test_interval_view_fails_an_uneven_slice():
+    times = {"a": ticks(0, 30, 100), "b": sorted(ticks(0, 30, 100) + ticks(10, 20, 100))}
+    slices = rd.interval_balance(times, 10)
+    assert slices["passed"] is False
+    assert slices["judged"] == 2
+    assert "+10s" in slices["reason"]
+
+
+def test_interval_view_skips_thin_slices():
+    times = {"a": ticks(0, 30, 2), "b": ticks(0, 30, 2)}
+    slices = rd.interval_balance(times, 10)
+    assert slices["passed"] is None
+    assert slices["skipped"] == 3
+
+
+def test_main_prints_the_interval_view(tmp_path, capsys):
+    for pod, offset in (("minotaur-1", 0), ("minotaur-2", 0.005)):
+        lines = []
+        for i in range(2000):
+            t = 1_765_000_000 + offset + i * 0.01
+            stamp = rd.datetime.fromtimestamp(t, UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+            lines.append(
+                json.dumps(
+                    {
+                        "ts": stamp,
+                        "event": "http_request",
+                        "method": "POST",
+                        "path": "/decide",
+                        "status": 200,
+                        "latency_ms": 1.0,
+                    }
+                )
+            )
+        (tmp_path / f"{pod}.log").write_text("\n".join(lines) + "\n")
+    assert rd.main(["--from-dir", str(tmp_path), "--intervals", "5"]) == 0
+    out = capsys.readouterr().out
+    assert "per 5 s slice: PASS" in out
