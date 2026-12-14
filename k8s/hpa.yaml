@@ -6,9 +6,13 @@
 # follows the number of games in play (SRS 2.4, 5). FR-D-13 (HPA on game) was
 # removed in SRS v2.
 #
-# Behaviour: scale up as soon as the target is exceeded (at most 4 pods or a
-# doubling per 15 s), so a 40-game load reaches its replica count within about
-# a minute (NFR-03 allows 2 minutes for latency to recover). Scale down only
+# Behaviour: scale up as soon as the target is exceeded, by up to 8 pods per
+# 15 s, so the HPA can go from its minimum to its maximum in one step. Each
+# step the pods join late, the pods already running carry the whole load
+# alone, which unbalances the requests per pod over a load run (NFR-04; the
+# timeline is in docs/PHASE5_GATE.md). With metrics-server sampling every 15 s
+# (ansible/roles/k8s_cluster), a 40-game load reaches its replica count in
+# about 30 s (NFR-03 allows 2 minutes for latency to recover). Scale down only
 # after 3 minutes of lower load, 2 pods a minute, so the pods stay up long
 # enough to read the requests-per-pod spread (NFR-04) after a load test and
 # do not flap between bot waves.
@@ -43,10 +47,7 @@ spec:
       selectPolicy: Max
       policies:
         - type: Pods
-          value: 4
-          periodSeconds: 15
-        - type: Percent
-          value: 100
+          value: 8
           periodSeconds: 15
     scaleDown:
       stabilizationWindowSeconds: 180

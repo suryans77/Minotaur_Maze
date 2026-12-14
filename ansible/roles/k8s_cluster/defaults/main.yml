@@ -3,6 +3,11 @@ k8s_cluster_required_addons:
   - ingress
   - metrics-server
 
+# How often metrics-server samples pod CPU; the HPA cannot react faster.
+# 15 s is metrics-server's documented minimum recommended value. The addon's
+# default, 60 s, delayed scale-up by up to a minute.
+k8s_cluster_metrics_resolution: 15s
+
 # Phase 0 helper that copies the Minikube kubeconfig to Jenkins after the API
 # server port changes (Minikube restart). Reused as is; the jenkins user may
 # run it through sudo without a password.

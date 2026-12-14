@@ -45,6 +45,47 @@
       when: (k8s_addons.stdout | from_json)[item].Status != 'enabled'
       changed_when: true
 
+    # The addon ships metrics-server with --metric-resolution=60s, so the HPA
+    # saw new CPU load up to a minute late, and the first pods carried a
+    # 40-game load alone for about 55 s (NFR-03/NFR-04, docs/PHASE5_GATE.md).
+    # `minikube start` re-applies the addon's manifest, so this runs after it.
+    - name: Read the metrics-server arguments
+      check_mode: false  # read-only: also runs under --check
+      ansible.builtin.command:
+        argv: ["{{ kubectl_bin }}", --namespace, kube-system, get, deployment/metrics-server,
+               --output, "jsonpath={.spec.template.spec.containers[0].args}"]
+      changed_when: false
+      register: k8s_cluster_metrics_server_args
+
+    - name: Set the metrics-server resolution
+      vars:
+        k8s_cluster_metrics_args_now: "{{ k8s_cluster_metrics_server_args.stdout | from_json }}"
+        k8s_cluster_metrics_args_new: >-
+          {{ (k8s_cluster_metrics_args_now | reject('match', '--metric-resolution=') | list)
+             + ['--metric-resolution=' ~ k8s_cluster_metrics_resolution] }}
+      when: k8s_cluster_metrics_args_new != k8s_cluster_metrics_args_now
+      block:
+        - name: Patch the metrics-server arguments
+          ansible.builtin.command:
+            argv:
+              - "{{ kubectl_bin }}"
+              - --namespace
+              - kube-system
+              - patch
+              - deployment/metrics-server
+              - --type
+              - json
+              - --patch
+              - "{{ [{'op': 'replace', 'path': '/spec/template/spec/containers/0/args',
+                     'value': k8s_cluster_metrics_args_new}] | to_json }}"
+          changed_when: true
+
+        - name: Wait for metrics-server
+          ansible.builtin.command:
+            argv: ["{{ kubectl_bin }}", --namespace, kube-system, rollout, status,
+                   deployment/metrics-server, --timeout=180s]
+          changed_when: false
+
     - name: Wait for the ingress controller
       check_mode: false  # read-only: also runs under --check
       ansible.builtin.command:
