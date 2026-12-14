@@ -81,6 +81,18 @@ Proposed with the Phase 3 data and dashboards work (`docs/PHASE3_GATE.md`). Game
 | Section 6.6 | Three Deployments | Adds `game-datagen`: the game image with `GAME_TIME_SCALE=4`, `replicas: 0`, not in the Ingress, scaled up only by the manual `Jenkinsfile.datagen` job | Bot-data generation must never slow or interrupt the human-playable deployment |
 | Section 8.1 step 3–4 | Indices and 30-day retention unspecified in detail | One index template per event family (`minotaur-game-*`, `minotaur-ai-*`, `minotaur-pipeline-*`) plus `minotaur-alerts`, all under the ILM policy `minotaur-30d`. A daily index's age is taken from the date in its name. Logstash gives each document a content-derived id, so a line shipped twice is stored once | Retention that is attached to every index, and ingestion that cannot double-count a game |
 
+### Documentation corrections, Phases 4–6 (2026-12-14)
+
+Corrections of fact only: each row describes behaviour that is already implemented, committed and verified, and none changes what a requirement asks for. Proposed changes that would change a requirement are listed, undecided, in `docs/SRS_RECONCILIATION.md`. Where a row amends text, the new text replaces the old.
+
+| ID | Before | Now | Evidence |
+|---|---|---|---|
+| Section 3.2 | Starting values only | Adds the values committed in `config/game.yaml` after the sweeps and playtests. The starting values stay, as the record of where tuning began | `config/game.yaml`; Phase 4c sweep (`docs/PHASE4_GATE.md`) |
+| Appendix E `end` | Fields `result`, `tick`, `duration_s`, `exit_used`, `catch_cell` | Adds `minotaur`: the Minotaur's cell after an escape, otherwise `null`. Nothing is revealed while a game runs (FR-G-13 unchanged) | `game/app/session.py` `end_message` |
+| Section 5, Appendix D, CR-15 (load balancer 2) | Decisions go through the minotaur Service | Decisions go through ingress-nginx, which balances each request round robin over the Ready minotaur pods (the endpoints of the minotaur Service). The game server reuses keep-alive connections, and kube-proxy balances connections, so pods added by the HPA got almost no decisions | `k8s/minotaur-decide.yaml`; NFR-04 load tests (`docs/PHASE5_GATE.md`) |
+| FR-M-13, FR-G-14 | Model image tagged `model-<build>`; model label `model-<build>` | A trained model: `model-<build>`. An approved model promoted unchanged (`Jenkinsfile.model`, `MODE=promote`): tagged with its own `model_version`, e.g. `model-p4c-r2`. In both cases the UI model label equals the deployed model's `model_version` | Model build 5; `ops/verify-model.sh` |
+| FR-M-14, Section 6.3 | Runs on a push that changes `model/` | Also on a push that changes `features/` (the shared feature module, FR-M-23). A push that adds or changes `model/approved/<version>/` runs the promote mode instead of training | `Jenkinsfile.model`, Checkout stage |
+
 ## 1. Introduction
 
 ### 1.1 Purpose
@@ -180,7 +192,7 @@ The game is one grid maze in which the player must reach the single active exit 
 | FR-G-11 | The game ends in a win when the player reaches the active exit, or a loss when the Minotaur reaches the player's cell. It can also end in a timeout (FR-G-18) or be abandoned (FR-G-19) | End-state unit tests pass |
 | FR-G-12 | The server runs the game loop at 10 ticks per second and broadcasts state over WebSocket using the protocol in Appendix E | Clients receive 10 updates per second ±10% |
 | FR-G-13 | The player sees the whole maze layout and the active exit, but sees the Minotaur only when it is in line of sight | Rendering test with a fixed seed |
-| FR-G-14 | The UI shows game timer, build version and Minotaur model version | The build label matches the deployed build number. The model label matches the `model_version` the minotaur service reports: `rule-based` in Phase 2, and `model-<build>` of the deployed model image from Phase 4 |
+| FR-G-14 | The UI shows game timer, build version and Minotaur model version | The build label matches the deployed build number. The model label matches the `model_version` the minotaur service reports: `rule-based` in Phase 2, and from Phase 4 the deployed model's version: `model-<build>`, or an approved model's own version (FR-M-13) |
 | FR-G-15 | A player enters a nickname to start; no account or password is required | Game starts with nickname only |
 | FR-G-16 | **Removed** — leaderboard | — |
 | FR-G-17 | The player's start cell shall be chosen at random each game from a set of valid start cells, each at least 12 cells from every exit | Start cell varies across 100 games; FR-G-02 holds for every one of them |
@@ -205,19 +217,19 @@ That last cell is the whole point of the project: the active exit is the one fac
 
 Difficulty is controlled by game settings, not by the model. The model makes the Minotaur as good as possible at inferring the target exit; the settings below then bring the catch rate to about 50%.
 
-| Setting | Starting value | Effect of raising it |
-|---|---|---|
-| Minotaur speed (`minotaur.speed`, moves per tick, at most 1.0, Section 4.2). Kept below 1.0 so the CR-11 demo can raise it | 0.6, the same as the player | Harder for the player |
-| Minotaur sight range | Whole straight corridor | Harder |
-| Hearing radius for running | 15 cells | Harder |
-| Player speed (`player.speed`, moves per tick, at most 1.0) | 0.6 | Easier |
-| Player running speed | 2 cells per move | Easier |
-| Safe-zone radius around exits | 2 cells | Easier |
-| Walls removed (braid ratio) | 10–20% | Easier — more escape routes |
-| Minimum start distance from any exit | 12 cells | Harder |
-| Minotaur memory: how long a sighting or noise counts as recent (FR-M-03) | 5 s | Harder |
-| Minimum Minotaur start distance from the player (FR-G-20) | 15 cells | Easier |
-| Game time limit (FR-G-18). At least 10 s shorter than the 60 s drain (FR-D-18) | 45 s | Easier: more time to find another route |
+| Setting | Starting value | Committed value (`config/game.yaml`, `levels/maze.json`) | Effect of raising it |
+|---|---|---|---|
+| Minotaur speed (`minotaur.speed`, moves per tick, at most 1.0, Section 4.2). Kept below 1.0 so the CR-11 demo can raise it | 0.6, the same as the player | 0.8 | Harder for the player |
+| Minotaur sight range | Whole straight corridor | Whole straight corridor (`sight_range: null`) | Harder |
+| Hearing radius for running | 15 cells | 15 cells, not through walls | Harder |
+| Player speed (`player.speed`, moves per tick, at most 1.0) | 0.6 | 0.81 | Easier |
+| Player running speed | 2 cells per move | 2 cells per move | Easier |
+| Safe-zone radius around exits | 2 cells | 2 cells | Easier |
+| Walls removed (braid ratio) | 10–20% | 15.70 % | Easier — more escape routes |
+| Minimum start distance from any exit | 12 cells | 20 (`level.min_start_distance`) | Harder |
+| Minotaur memory: how long a sighting or noise counts as recent (FR-M-03) | 5 s | 5 s | Harder |
+| Minimum Minotaur start distance from the player (FR-G-20) | 15 cells | 15 cells | Easier |
+| Game time limit (FR-G-18). At least 10 s shorter than the 60 s drain (FR-D-18) | 45 s | 45 s | Easier: more time to find another route |
 
 Settings are chosen by the sweep (FR-M-20), then checked against real human games in Kibana after each playtest session.
 
@@ -294,8 +306,8 @@ A model that fails any gate is not pushed to Docker Hub, and the build is marked
 
 | ID | Requirement |
 |---|---|
-| FR-M-13 | A model that passes all gates shall be baked into a `minotaur` image tagged `model-<build>` and rolled out to Kubernetes |
-| FR-M-14 | The model pipeline shall run on every push that changes `model/`, and on a schedule at 02:00 |
+| FR-M-13 | A model that passes all gates shall be baked into a `minotaur` image tagged `model-<build>` (an approved model promoted unchanged: its own `model_version`) and rolled out to Kubernetes |
+| FR-M-14 | The model pipeline shall run on every push that changes `model/` or `features/`, and on a schedule at 02:00. A push under `model/approved/` promotes that approved model instead of training |
 | FR-M-15 | The previous model image shall remain available for one-command rollback via `kubectl rollout undo` |
 | FR-M-16 | Prediction accuracy shall be logged live, prediction against actual, so Kibana shows accuracy per model version. A drop of more than 10 points from the gate score writes an alert document to an Elasticsearch index surfaced on the Minotaur dashboard |
 | FR-M-17 | Games shall be tagged `source: human` or `source: bot`, and bot games additionally tagged `bot_style`, so drift can be demonstrated and corrected by retraining |
@@ -354,7 +366,7 @@ flowchart LR
 
 The game server and the Minotaur are separate services behind their own load balancers, so the CPU-heavy tier scales on its own. Delivery and logging tools sit outside the cluster.
 
-- **Play path.** A player's WebSocket enters through the NGINX Ingress (load balancer 1) and stays on one game pod via cookie affinity. Every Minotaur decision goes through the minotaur Service (load balancer 2) to one of 2–10 model pods.
+- **Play path.** A player's WebSocket enters through the NGINX Ingress (load balancer 1) and stays on one game pod via cookie affinity. Every Minotaur decision goes through load balancer 2 to one of 2–10 model pods: ingress-nginx, balancing each request round robin over the minotaur Service's Ready pods (see the documentation corrections above).
 - **Learning path.** Filebeat ships every pod's events to Logstash and Elasticsearch, where they serve as both monitoring data and the training corpus.
 - **Delivery path.** A push to GitHub triggers Jenkins, which tests, pushes images to Docker Hub and deploys through Ansible. The model pipeline fetches its training data from Elasticsearch, so the loop closes: play generates telemetry, telemetry trains the next model, the next model is deployed into play.
 - **Why two tiers.** Game pods mostly hold WebSocket connections and are I/O-bound. Minotaur pods run model inference plus A* pathfinding once per tick per game and are CPU-bound. Splitting them means expensive Minotaur capacity is added only when games need it — and it is the reason the HPA is a real demonstration rather than a staged one.
@@ -545,7 +557,7 @@ Every requirement in the CSE 816 guidelines maps to at least one specified featu
 | CR-12 | Application logs feed ELK; Kibana dashboard visualises them with insights | 20 | Structured events from every service; four dashboards | Section 8, Appendix B | Walk through the Gameplay and Minotaur dashboards |
 | CR-13 | Secure storage with Vault (Ansible Vault) | 3 | Ansible Vault encrypts app secrets in Git; the `secrets` role turns them into Kubernetes Secrets; Jenkins holds only the vault password and Docker Hub token. README justifies Ansible Vault under the guidelines' equivalent-tools clause | FR-D-09, FR-D-20 to FR-D-22 | `ansible-vault view group_vars/all/vault.yml`; gitleaks finds nothing in the repo |
 | CR-14 | Modular design with Ansible roles | 3 | Seven roles, one per concern | FR-D-07 | Show `roles/` and the short `site.yml` |
-| CR-15 | High availability and scalability with Kubernetes HPA | 3 | HPA on `minotaur` (2–10 at 35% CPU); two load balancers — the Ingress and the minotaur Service | FR-D-11, FR-D-12, NFR-03, NFR-04 | Load test with 40 sim-bot games; watch pods scale and load spread per pod in Kibana |
+| CR-15 | High availability and scalability with Kubernetes HPA | 3 | HPA on `minotaur` (2–10 at 35% CPU); two load balancers — the Ingress, and ingress-nginx balancing decisions per request over the minotaur Service's pods | FR-D-11, FR-D-12, NFR-03, NFR-04 | Load test with 40 sim-bot games; watch pods scale and load spread per pod in Kibana |
 | CR-16 | Live patching without downtime (encouraged) | — | Rolling updates with readiness probes, `maxUnavailable: 0`, graceful drain of games in progress | FR-D-16 to FR-D-18, NFR-05 | Deploy a new Minotaur model while classmates are mid-game; no one is disconnected. Then `kubectl rollout undo` |
 | CR-17 | Innovation | 2 | The fun gate, which blocks a model that makes the game unwinnable even when its accuracy improved; ELK telemetry reused directly as the training corpus; deploy markers per model version on every chart; automatic fallback to rule-based hunting when the model service fails | FR-M-11, FR-D-23, FR-M-22, 8.2 | Show a model build blocked by the fun gate with its measured catch rate |
 | CR-18 | Domain-specific project (MLOps) | 5 | Full closed loop: telemetry → training → quality, fun and latency gates → versioned model image with full metadata → rolling deploy → live accuracy and drift monitoring → scheduled retraining | Section 4 | Show accuracy falling when a new bot style arrives, then a retrained model recovering |
@@ -769,7 +781,7 @@ WantedBy=multi-user.target
 
 ### Appendix D — Minotaur decision API (FR-M-24)
 
-The game server asks the minotaur service for one decision per tick per game: `POST /decide`, through the minotaur Service (load balancer 2). That includes ticks on which the Minotaur is not scheduled to move (Section 4.2, "Minotaur speed"); on those, the decision is checked and logged, but its move is not applied. The API is **stateless**. Everything a decision needs is in the request, so any pod can answer any decision and the HPA can add pods mid-game (FR-D-12, NFR-04). Changing this contract follows the Build Plan rule for shared contracts: Dev A and Dev C together, with this appendix updated in the same PR.
+The game server asks the minotaur service for one decision per tick per game: `POST /decide`, through load balancer 2 (ingress-nginx, per request, to the minotaur Service's pods). That includes ticks on which the Minotaur is not scheduled to move (Section 4.2, "Minotaur speed"); on those, the decision is checked and logged, but its move is not applied. The API is **stateless**. Everything a decision needs is in the request, so any pod can answer any decision and the HPA can add pods mid-game (FR-D-12, NFR-04). Changing this contract follows the Build Plan rule for shared contracts: Dev A and Dev C together, with this appendix updated in the same PR.
 
 **Request.** A JSON object. Every field is required, and the service rejects a request with a missing field, a wrongly typed field, or **any field not listed here** (HTTP 422). That is how FR-G-04 is enforced.
 
@@ -880,7 +892,7 @@ The server answers a violation with an `error` message and closes the connection
 |---|---|---|
 | `welcome` | Once, after a valid `start` and before tick 1 | `game_id`; `build` (the game server's build number); `model_version`; `tick_rate`; `max_ticks` (FR-G-18); `maze` (`width`, `height`, `grid` exactly as in `levels/maze.json`); `exits` (`[{"id", "cell"}]`); `active_exit`; `safe_zones` (a list indexed by exit id, each a list of cells); `player` (the start cell); `minotaur` (its cell if in line of sight, otherwise `null`) |
 | `state` | Once per tick, after the tick is applied: 10 per second (FR-G-12) | `tick`; `elapsed_s` (`tick / tick_rate`); `player`; `running`; `minotaur` (its cell if the two are in line of sight at the end of the tick, otherwise `null`: the same value as the `step` event's `minotaur_seen`) |
-| `end` | Once, after the final `state` | `result` (as `game_end`); `tick`; `duration_s`; `exit_used`; `catch_cell` (`null` unless caught). Then the server closes with code 1000 |
+| `end` | Once, after the final `state` | `result` (as `game_end`); `tick`; `duration_s`; `exit_used`; `catch_cell` (`null` unless caught); `minotaur` (its cell after an escape, otherwise `null`). Then the server closes with code 1000 |
 | `error` | On a protocol violation or a server fault | `message`. Then the server closes with code 1008 (violation) or 1011 (server fault) |
 
 **Shutdown (FR-D-18).** When the game server is told to stop, it stops accepting new games. A `start` it receives from then on is refused: the server sends an `error` and closes with code 1013 (try again later), and no game is created. Games already in progress continue to their normal end and close with 1000 as usual. Only a game still in progress when the process must exit ends as `abandoned` (FR-G-19), and the server closes it with code 1001. With `game.max_duration_seconds` inside the grace period (FR-G-18), that happens only if the pod is killed early.

@@ -10,9 +10,9 @@ evidence checklist, so the result can be written into
 | H1 classmate playtest | A3, A4, A9 (all done 2026-12-11) | **HUMAN TASK**, ready to start |
 | H2 three cross-explain sessions | nothing | **HUMAN TASK** (0 of 3) |
 | H3 two rehearsals without a manual fix | A1 to A10 (all done 2026-12-11) | **HUMAN TASK** (0 of 2), ready to start |
-| H4 three-minute recorded demo | H3 | **HUMAN TASK** |
-| H5 commits by every member | A1 (done) | **HUMAN TASK** |
-| H6 screenshots of every pipeline stage | A3, A4, A10 (all done) | **HUMAN TASK**, ready to start. Builds to capture: `minotaur-model` #5 (promote, SUCCESS) and #6 (blocked by the quality gate); `minotaur-maze` #15 (SUCCESS) |
+| H4 three-minute recorded demo | H3 | **NOT REQUIRED** (project owner's decision, 2026-12-14) |
+| H5 commits by every member | A1 (done) | **Reported complete by the project owner** (2026-12-14); not checked by this review |
+| H6 screenshots of every pipeline stage | A3, A4, A10 (all done) | **HUMAN TASK**, deferred to the report. Builds to capture: `minotaur-model` #5 (promote, SUCCESS) and #6 (blocked by the quality gate); the latest `minotaur-maze` SUCCESS |
 
 The live system is ready for these tasks as of 2026-12-14. After a WSL or
 Docker Desktop restart, run the start-up steps in

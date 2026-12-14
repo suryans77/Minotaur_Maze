@@ -43,7 +43,7 @@ Two notes on the codes:
 | FR-G-11 | Win, loss, timeout or abandoned | `game/app/session.py` | `test_session.py`, `test_ws.py` | Unit tests | IT | Play to an escape and a catch |
 | FR-G-12 | 10 ticks/s over WebSocket, Appendix E | `game/app/session.py`, `protocol` | `test_protocol.py`, `test_ws.py`, `test_time_scale.py` | Unit tests | IT | Browser dev tools |
 | FR-G-13 | Whole maze visible; Minotaur only in line of sight | `frontend/site/game.js`, `game/app/session.py` | `test_session.py`, `frontend/test/*.mjs` | End reveal after escape (PHASE4_GATE 4c) | RECON (R6: reveal after escape) | Play |
-| FR-G-14 | UI shows timer, build and model version | `game/app/main.py` `/api/info`, frontend | `game/test/test_app.py`; app pipeline smoke test | Live: `/api/info` reports `model-p4c-r2` (app build 15) | RECON (R10: label `model-p4c-r2`) | Refresh after a deploy |
+| FR-G-14 | UI shows timer, build and model version | `game/app/main.py` `/api/info`, frontend | `game/test/test_app.py`; app pipeline smoke test | Live: `/api/info` reports `model-p4c-r2` (app builds 15–19) | RECON (R10: label `model-p4c-r2`) | Refresh after a deploy |
 | FR-G-15 | Nickname only | frontend, `game/app/session.py` | `test_protocol.py` | Unit tests | IT | Start a game |
 | FR-G-16 | Removed in v2 (leaderboard) | — | — | — | — | — |
 | FR-G-17 | Random start cell, ≥ 12 from every exit | `mazecore/maze.py` (12 cells, 4/4/4) | `test_level.py`, `test_level_validation.py` | Balanced selection tests | RECON (R3) | — |
@@ -58,7 +58,7 @@ Two notes on the codes:
 | FR-M-01 | Chase with A* in sight | `mazecore/policy.py`, `intercept.py` | `test_policy.py`, `test_intercept.py` | Unit tests | IT | Play |
 | FR-M-02 | Predict exit, intercept on the route | `mazecore/intercept.py`, `features/predictor.py` | `test_intercept.py`, `minotaur/test/test_ml.py` | G5: 56.7 % vs 28.0 % | IT | Kibana model dashboard; ablation |
 | FR-M-03 | Patrol between exits when nothing is recent | Rule-based patrols; ML waits on the predicted path | `test_policy.py`, `test_intercept.py` | Phase 4c | RECON (R5) | — |
-| FR-M-04 | Decision p95 < 20 ms | `minotaur/app/main.py` | `trainer latency` (gate) | Live: p95 2.62 ms under 480 games with the HPA (A5). One pod alone at 40 games: 128.6 ms | IT | A5 load test |
+| FR-M-04 | Decision p95 < 20 ms | `minotaur/app/main.py` | `trainer latency` (gate) | Live: p95 2.67 / 3.16 ms under 1,800 games with the HPA (2026-12-14). One pod alone at 40 games: 5.4 ms at the 1000m limit (162.7 ms at the old 0.5 CPU) | IT | Load test |
 | FR-M-05 | Every response carries `model_version` | `minotaur/app/main.py`, `decision_api.py` | `test_shared_contracts.py`, `minotaur/test/test_app.py` | Unit tests | IT | `/api/info`; any decision event |
 | FR-M-06 | 4 bots; purposeful train, aimless evaluate; ≥ 300 cold-start games | `simbots/simbots/bots.py`; `model/config.yaml` | `simbots/test/test_bots.py`, `model/test/test_data.py` | 1,200 purposeful + 200 aimless in the evaluation set | IT | — |
 | FR-M-07 | Read Elasticsearch over a window; split by game | `model/trainer/data.py` (`fetch`), `simulate.py` | `test_data.py`, `test_simulate.py` | Overlap 0. The p4c model trained on simulated games | RECON (R7) | — |
@@ -68,7 +68,7 @@ Two notes on the codes:
 | FR-M-11 | Fun gate 40–60 % over > 50 games | `trainer/gates.py` | `test_gates.py` | 56.67 % (34/60) in Jenkins model #1 and #5 | IT | Jenkins Gates stage |
 | FR-M-12 | Latency gate p95 < 20 ms | `trainer/loadtest.py`, `Jenkinsfile.model` | `test_gates.py` | p95 2.954 ms under pod limits (Jenkins model #5) | IT | Jenkins Gates stage |
 | FR-M-13 | Passing model baked into `minotaur:model-<build>` and rolled out | `Jenkinsfile.model`, `deploy-model.yml` | Jenkinsfile validated (Jenkins converter); deploy role lint | Live: model #5 built `minotaur:model-p4c-r2` and rolled it out | RECON (R10: tag is the model version) | Model build console |
-| FR-M-14 | Runs on push to `model/` and at 02:00 | `Jenkinsfile.model` triggers and Checkout | — | Job created; push trigger fires (#2–#4); nightly trigger configured, not yet fired | IT (push); INV (02:00) | Push under `model/` |
+| FR-M-14 | Runs on push to `model/` and at 02:00 | `Jenkinsfile.model` triggers and Checkout | — | Push trigger fires (#2–#10). The 02:00 trigger ran and failed at Train every night, so it is suspended (`621d84d`) | IT (push); 02:00 **not met**: suspended (R12) | Push under `model/` |
 | FR-M-15 | Previous model image kept; `rollout undo` | `revisionHistoryLimit: 5`, change-cause annotation, `ops/rollback.sh` | — | Live: `rollout undo` both ways, about 10 s each (A7) | IT | `ops/rollback.sh` |
 | FR-M-16 | Live accuracy per model version; alert at −10 points | `mazecore/eventlog.py` outcome events; `elk/kibana/alerts/rule-minotaur-model-accuracy.json` | `elk/test/test_elk_config.py`, `check_accuracy_alert.py` | Live: rule enabled, `check_accuracy_alert` PASS (A9) | IT | Kibana model dashboard |
 | FR-M-17 | `source` and `bot_style` tags | Logstash pipeline; game events | `elk/test/test_elk_config.py` | Phase 3 | IT | Kibana filter |
@@ -78,7 +78,7 @@ Two notes on the codes:
 | FR-M-21 | Removed in v2 | — | — | — | — | — |
 | FR-M-22 | Fallback on error, deadline, illegal move, config mismatch | `game/app/decider.py`, `session.py` | `game/test/test_decider.py`, `model/test/test_fallback.py` | G6 on Compose: 16/16 games. On Minikube: 12/12 games, 770 `error` fallbacks (A8) | IT | A8 |
 | FR-M-23 | One shared feature module | `features/` | `features/test/test_features.py` (train/serve identity) | Schema `7835153e68c62c02` | IT | — |
-| FR-M-24 | Stateless decision API | `minotaur/app/main.py`, `mazecore/decision_api.py` | `test_shared_contracts.py` | Any pod answers; 10 pods at 10.0 % each under load | IT | Load test (A5) |
+| FR-M-24 | Stateless decision API | `minotaur/app/main.py`, `mazecore/decision_api.py` | `test_shared_contracts.py` | Any pod answers; 10 pods within ±20 % over a 1,800-game run | IT | Load test |
 
 ## DevOps (SRS 6)
 
@@ -93,9 +93,9 @@ Two notes on the codes:
 | FR-D-07 | Seven Ansible roles | `ansible/roles/*` (7) | `ansible-lint`, syntax check | PASS | IT | `ls ansible/roles` |
 | FR-D-08 | `site.yml` provisions; `deploy.yml` deploys | `ansible/site.yml`, `deploy.yml` | Syntax check; `site.yml --check` on the live machine | `ok=51 changed=0` (A14); `deploy.yml` in every app build | IT (check mode); fresh machine NOT RUN | — |
 | FR-D-09 | Secrets only from the encrypted vault | `secrets`/`elk` roles, `vault-init.sh` | Dummy-value scratch tests; live vault | `vault.yml` encrypted in Git; used by model deploys | IT | `ansible-vault view` |
-| FR-D-10 | game and minotaur ≥ 2 replicas, ClusterIP, requests/limits | `k8s/game.yaml` (2), `k8s/hpa.yaml` (min 2) | Server dry run | Live: 2 Ready each | IT | `kubectl get deploy` |
+| FR-D-10 | game and minotaur ≥ 2 replicas, ClusterIP, requests/limits | `k8s/game.yaml` (2), `k8s/hpa.yaml` (min 2); minotaur 50m/96Mi requests, 1000m/192Mi limits | Server dry run | Live: 2 Ready each | IT | `kubectl get deploy` |
 | FR-D-11 | Ingress: cookie affinity, long WebSocket timeout | `k8s/ingress.yaml` | Phase 2/3 | Live | IT | — |
-| FR-D-12 | HPA minotaur 2–10 at 35 % | `k8s/hpa.yaml` | Live: 2 → 10 under load (A5) | IT | `kubectl get hpa -w` |
+| FR-D-12 | HPA minotaur 2–10 at 35 % | `k8s/hpa.yaml` (+8 pods per 15 s; metrics-server every 15 s) | Live: 2 → 10 under load, 10 Ready 35 s after the start | IT | `kubectl get hpa -w` |
 | FR-D-13 | Removed in v2 | — | — | — | — | — |
 | FR-D-14 | Removed in v2 | — | — | — | — | — |
 | FR-D-15 | Trainer as a Job; Filebeat DaemonSet | Filebeat DaemonSet `k8s/filebeat.yaml` (kube-system, `k8s_cluster` role); trainer in Jenkins | — | — | RECON (R13) | — |
@@ -113,14 +113,14 @@ Two notes on the codes:
 
 | ID | Requirement | Implementation | Test | Evidence | Status | Demo |
 |---|---|---|---|---|---|---|
-| NFR-01 | p95 < 20 ms at 40 games | HPA + minotaur limits | `ops/load-test.sh` | Live: p95 2.62 ms (480 games, HPA up to 10). One pod alone at 40: 128.6 ms | IT | A5 |
+| NFR-01 | p95 < 20 ms at 40 games | HPA + minotaur limits | `ops/load-test.sh` | Live: p95 2.67 / 3.16 ms (1,800 games, HPA up to 10). One pod alone at 40: 5.4 ms at 1000m | IT | Load test |
 | NFR-02 | 10 ticks/s, jitter < 20 ms | `game/app/session.py` | `test_time_scale.py` | Phase 2 | INV | Client tick log |
-| NFR-03 | HPA adds pods; latency back in 2 min | `k8s/hpa.yaml` | `ops/load-test.sh`, `watch-scaling.sh` | Live: 2 → 10 pods, p95 under 20 ms throughout | IT | `kubectl get hpa -w` |
-| NFR-04 | ±20 % per pod | Service + HPA | `ops/request_distribution.py` (12 tests); `k8s/minotaur-lb.yaml` | Steady window: FAIL +172.4 % before the fix, PASS +0.1 % after (A5b). Whole run incl. scale-up: +44 % | IT (steady window) | Kibana platform dashboard |
+| NFR-03 | HPA adds pods; latency back in 2 min | `k8s/hpa.yaml` | `ops/load-test.sh`, `watch-scaling.sh` | Live: 2 → 10 pods in 35 s, p95 under 20 ms throughout | IT | `kubectl get hpa -w` |
+| NFR-04 | ±20 % per pod | ingress-nginx per request (`k8s/minotaur-decide.yaml`) + HPA | `ops/request_distribution.py` (18 tests; Elasticsearch mode) | Whole run, every pod, from Elasticsearch: +13.9 % and +16.3 % PASS (1,800 games each); every 10 s slice within 2.4 %. Before: +172.4 % (no fix), +44 % whole run (slow scale-up) | IT; RECON (R15: window and duration) | Kibana platform dashboard |
 | NFR-05 | Zero failed requests or dropped games in a rollout | Rolling update, drain, PDB, preStop sleeps | `ops/zero-downtime-test.sh` | Live: 0 dropped, 0 refused, 200/200 polls, three Deployments | IT; RECON (R14) | A6 |
 | NFR-06 | Killing a pod causes no visible outage | 2+ replicas, PDB, fallback | `ops/fallback-test.sh` | Live: minotaur at 0, 12/12 games complete | IT | `kubectl delete pod` |
 | NFR-07 | No plaintext secret in Git, images, manifests | gitleaks stage; `.gitignore`; `.dockerignore` allow-list | gitleaks (final audit) | Clean | IT | gitleaks stage |
-| NFR-08 | Non-root; Trivy reviewed, not gating | Dockerfiles; `ci/trivy-scan.sh` | Local scan | 3 frontend criticals (base image) recorded | IT | Archived report |
+| NFR-08 | Non-root; Trivy reviewed, not gating | Dockerfiles; `ci/trivy-scan.sh` | Local scan of the `:19` images | 0 CRITICAL. frontend 3 HIGH (BusyBox, waiting on upstream); game, minotaur 58 HIGH each from `python:3.11-slim` | IT | Archived report |
 | NFR-09 | Input validation; illegal and too-frequent moves rejected | `game/app/protocol`, `session.py` | `test_protocol.py`, `test_ws.py`, `test_session.py`, `test_rules.py` | Unit tests | IT | — |
 | NFR-10 | Independently buildable services; Ansible roles | Per-service Dockerfiles | Clean rebuild | PASS | IT | Repo review |
 | NFR-11 | Model traces to commit, build, window, metrics | Metadata + `model_trained` / `model_deployed` events | `test_train_evaluate.py` | `model-p4c-r2` commit is `uncommitted` | PART (R10 note) | Metadata in image |
@@ -136,15 +136,15 @@ Two notes on the codes:
 | CR-04 | Ansible playbooks | IT | Deploy role in every app and model deploy; `site.yml --check` live (A14) | Deploy stage output |
 | CR-05 | Kubernetes | IT | Live: Deployments, Services, Ingress, DaemonSet, HPA, PDBs | `kubectl get all` |
 | CR-06 | ELK | IT | Live; every event type verified (A9) | Kibana Discover |
-| CR-07 | Push triggers build | IT | App #11–#14 started by GitHub push | Pipeline stage view |
+| CR-07 | Push triggers build | IT | App #11–#19 started by GitHub push | Pipeline stage view |
 | CR-08 | Automated tests | IT | Six test stages, all PASS in the clean rebuild | Broken-test push (demo step 4) |
-| CR-09 | Docker Hub push | IT | App builds 12–15 and `minotaur:model-p4c-r2` on Docker Hub | Docker Hub tags |
-| CR-10 | Deploy to target | IT | App build 15 and model build 5 deployed by Ansible | `kubectl rollout status` |
+| CR-09 | Docker Hub push | IT | App builds 12–19 and `minotaur:model-p4c-r2` on Docker Hub | Docker Hub tags |
+| CR-10 | Deploy to target | IT | App build 19 and model build 5 deployed by Ansible | `kubectl rollout status` |
 | CR-11 | Change visible on refresh | RECON (R21) | Speed-change demo needs a measured setting | Demo step 3 |
 | CR-12 | Logs into ELK; dashboards | IT | Four dashboards imported; Kibana matches Git (42 objects) | Dashboard walkthrough |
 | CR-13 | Vault | IT | `vault.yml` AES256 in Git; Jenkins credential used live | `ansible-vault view` |
 | CR-14 | Ansible roles | IT | Seven roles, short `site.yml`; 15 pre-existing `var-naming` lint findings | `roles/` |
-| CR-15 | HPA and load balancing | IT | 2 → 10 pods; steady-window spread +0.1 % (A5, A5b) | Load test |
+| CR-15 | HPA and load balancing | IT | 2 → 10 pods; whole-run spread +13.9 % / +16.3 % (2026-12-14) | Load test |
 | CR-16 | Live patching | IT | 0 dropped games during rollouts (A6) | Rollout during play |
 | CR-17 | Innovation | IT | Fun gate in Jenkins, a blocked build (model #6), fallback, deploy markers | Blocked build |
 | CR-18 | MLOps | PART | Loop live: promote, gates, deploy, rollback, monitoring. Drift story prepared, not run (needs training approval) | Drift experiment |

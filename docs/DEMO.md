@@ -45,8 +45,9 @@ speed setting; see [SRS_RECONCILIATION.md](SRS_RECONCILIATION.md) R21.
 
 **MLOps loop.** telemetry (JSON events → Filebeat → Logstash →
 Elasticsearch) → training (`trainer`) → three gates → versioned image →
-rolling deploy → live accuracy per version → alert → scheduled retrain
-(02:00).
+rolling deploy → live accuracy per version → alert → retrain on a push
+under `model/` or `features/`. The 02:00 schedule is suspended until a
+dataset recorded under today's rules exists (SRS_RECONCILIATION R12).
 
 **Model versioning.**
 
@@ -59,11 +60,11 @@ rolling deploy → live accuracy per version → alert → scheduled retrain
 
 **Gates.**
 
-| Gate | Pass condition | `model-p4c-r2` (local) |
+| Gate | Pass condition | `model-p4c-r2` (Jenkins, model build 5) |
 |---|---|---|
 | Quality | Beats production and "nearest exit" at 50 % of game time | 45.7 % vs 1.9 % |
 | Fun | 40–60 % catch rate over 60 games | 56.7 % |
-| Latency | p95 < 20 ms under the pod's CPU limit | 2.8 ms |
+| Latency | p95 < 20 ms at 0.5 CPU, one pod's share of 40 games | 2.95 ms |
 
 **Failure and recovery.**
 
@@ -76,10 +77,12 @@ rolling deploy → live accuracy per version → alert → scheduled retrain
 
 **Scaling.**
 
-- HPA 2–10 at 35 % CPU, scale-up +4 pods per 15 s, scale-down after 3
-  minutes.
-- Why it is needed: one pod at 0.5 CPU serving all 40 games measured p95
-  128.6 ms; at its share of 8 games, 2.8 ms.
+- HPA 2–10 at 35 % CPU, scale-up up to +8 pods per 15 s (its whole
+  range), scale-down after 3 minutes. metrics-server samples CPU every
+  15 s (the Minikube addon's default, 60 s, made new pods a minute late).
+- Each pod may use 1 CPU. One pod at 0.5 CPU serving all 40 games measured
+  p95 162.7 ms; at 1 CPU, 5.4 ms. So one pod can carry the load until the
+  HPA adds more.
 
 **Zero-downtime.**
 
@@ -152,9 +155,9 @@ revisions are kept, each annotated with the model version and build.
    metrics) → `model_trained` / `model_deployed` events → Kibana deploy
    markers.
 9. **How are requests balanced?** The Ingress spreads browsers over game
-   pods; the ClusterIP Service spreads decisions over minotaur pods.
-   Caveat: kube-proxy balances connections, and the game keeps keep-alive
-   connections. The load test measures the real spread
+   pods; ingress-nginx spreads decisions over the minotaur pods per
+   request. kube-proxy alone balances connections, and the game keeps
+   keep-alive connections, so pods added by the HPA got almost nothing
    ([PHASE5_GATE.md](PHASE5_GATE.md#load-balancing)).
 10. **What does the gate-test build prove?** That the pipeline really
     blocks. A deliberately untrained candidate fails the quality gate with
@@ -162,9 +165,9 @@ revisions are kept, each annotated with the model version and build.
     manufactured.
 11. **What would you do with more time?**
     - Record a Phase 4c dataset so nightly training reads Elasticsearch
-      again.
+      again, and decide whether a nightly model may replace the approved
+      one.
     - Run human playtests to check the 56.7 % band against people.
-    - Measure the per-request balancing.
 
 ## Live-demo checklist
 

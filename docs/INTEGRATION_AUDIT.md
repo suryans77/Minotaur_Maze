@@ -65,16 +65,16 @@ The final audit compares the same set.
 | # | Gap | Effect | Resolution |
 |---|---|---|---|
 | 1 | No `minotaur-model` Jenkins job | G1/G2 cannot run in Jenkins | Job definition prepared (`jenkins` role, `jenkins_manage_jobs`). Creating it needs approval (A2) |
-| 2 | The model pipeline trains from the Phase 3 Elasticsearch runs, which `train` refuses under today's rules | No model can reach the cluster through the pipeline | `MODE=promote` for the approved model; `DATA_SOURCE=simulate` for train mode. The nightly default stays as it was (team decision, SRS_RECONCILIATION R12) |
+| 2 | The model pipeline trains from the Phase 3 Elasticsearch runs, which `train` refuses under today's rules | No model can reach the cluster through the pipeline | `MODE=promote` for the approved model; `DATA_SOURCE=simulate` for train mode. The 02:00 schedule was suspended on 2026-12-14 (`621d84d`): every nightly run failed at Train (team decision, SRS_RECONCILIATION R12) |
 | 3 | The app pipeline's fun check runs against the rule-based production (28 %) | The app pipeline cannot deploy the Phase 4c game first | Deploy order: promote, then app (APPROVALS) |
 | 4 | The cluster runs build 8 (Phase 3), with 1 replica each, and no HPA or PDB | FR-D-10/12 not met live | Manifests written (A4) |
 | 5 | Last app run #9 failed at "Production model": the Minikube API was down at the time | — | Minikube is up now. Re-run (A4) |
 | 6 | No `secrets` or `jenkins` roles; no vault | FR-D-07, FR-D-09, FR-D-20 to 22 | Implemented; the vault needs your password (A11) |
 | 7 | No Trivy stage; no notification | SRS 6.2 steps 9 and 13 | `ci/trivy-scan.sh` (report only), `ci/notify.sh` |
 | 8 | No load, zero-downtime, rollback or fallback-on-cluster tooling | Phase 5 gate | `ops/` scripts, cluster-changing ones behind `CONFIRM=yes` |
-| 9 | ELK stopped; WSL VM 7.4 GiB < SRS budget | NFR-12; dashboards not live | Resource analysis (PHASE5_GATE); A9, A13 |
+| 9 | ELK stopped; WSL VM 7.4 GiB < SRS budget | NFR-12; dashboards not live | Resource analysis (PHASE5_GATE); A9 done: ELK up and dashboards live. A13 optional: everything, ELK included, ran within 7.4 GiB on 2026-12-14 (R17) |
 | 10 | The ngrok unit differs from SRS Appendix C | FR-D-03 wording | Verified by the `jenkins` role; reconciliation R18 |
-| 11 | Frontend base image (Alpine 3.21.3, end of support) has 3 critical CVEs | NFR-08: report only | Recorded in PHASE5_GATE; base update recommended, not applied |
+| 11 | Frontend base image (Alpine 3.21.3, end of support) has 3 critical CVEs | NFR-08: report only | Resolved 2026-12-14 (`a0bea20`): the pipeline passes `NGINX_IMAGE=nginx:1.30-alpine` (Alpine 3.24.4). `frontend:18`: 0 critical, 3 high (busybox, fix not yet in the base image) |
 
 No frozen file needed changing for any of these. No gameplay or ML blocker
 was found that required approval.

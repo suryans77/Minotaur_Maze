@@ -46,8 +46,10 @@ kubectl -n minotaur scale deployment/game-datagen --replicas=0   # and always th
 
 - **Replicas:**
   - `game` 2 and `frontend` 2 (FR-D-10);
-  - `minotaur` 2–10 under the HPA. Scale-up: up to +4 pods or +100 % per
-    15 s. Scale-down: 180 s stabilisation, at most −2 pods per minute.
+  - `minotaur` 2–10 under the HPA. Scale-up: up to +8 pods per 15 s, so
+    2 → 10 in one step; metrics-server samples every 15 s (the
+    `k8s_cluster` role). Scale-down: 180 s stabilisation, at most −2 pods
+    per minute.
   - The first apply after `replicas` was removed from `minotaur.yaml` sets
     the Deployment to the default 1 for a moment; the HPA raises it to 2.
 - **Rolling updates:** `maxUnavailable: 0`, `maxSurge: 1` (FR-D-16);

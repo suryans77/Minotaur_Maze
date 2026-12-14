@@ -4,9 +4,11 @@ Checked on **2026-12-11**, with live results added on 2026-12-14. The game
 and the model are frozen. Phase 6 here covers documentation, a clean
 rebuild, notifications, the drift experiment's preparation, a dashboard
 review and the demo preparation. The human parts (playtest, cross-explain,
-rehearsals, video, screenshots) cannot be done by an automated review. They
-are procedures in [HUMAN_TASKS.md](HUMAN_TASKS.md), and are reported as
-**HUMAN TASK** below, not as done.
+rehearsals, screenshots) cannot be done by an automated review. They are
+procedures in [HUMAN_TASKS.md](HUMAN_TASKS.md), and are reported as
+**HUMAN TASK** below, not as done. The project owner has decided that the
+demo video (H4) is not required. They report commits by every member (H5)
+as complete; this review did not check that.
 
 ## Exit gate ([BUILD_PLAN.md](BUILD_PLAN.md), Phase 6)
 
@@ -15,7 +17,7 @@ are procedures in [HUMAN_TASKS.md](HUMAN_TASKS.md), and are reported as
 | Every row of the SRS traceability matrix shown live at least once | **HUMAN TASK** | [TRACEABILITY.md](TRACEABILITY.md) maps every requirement to code, tests, evidence and a demo method. Every automated gate behind those rows ran live on 2026-12-11 and 2026-12-14 (Phase 4 and 5 gate documents). Showing each row to the assessors happens in the rehearsals and the demo |
 | Two full rehearsals end to end without a manual fix | **HUMAN TASK** | Procedure H3 |
 | Each person has explained the full architecture without notes | **HUMAN TASK** | Procedure H2 |
-| A 3-minute recorded demo video exists | **HUMAN TASK** | Script in [DEMO.md](DEMO.md); procedure H4 |
+| A 3-minute recorded demo video exists | **NOT REQUIRED** (owner's decision, 2026-12-14) | Script kept in [DEMO.md](DEMO.md); procedure H4 |
 
 ## Phase 6 tasks
 
@@ -26,10 +28,25 @@ are procedures in [HUMAN_TASKS.md](HUMAN_TASKS.md), and are reported as
 | README, including the Ansible Vault justification | **DONE** | `README.md` (rewritten), with the equivalent-tools paragraph |
 | Full rebuild from a clean machine state | **PASS** (isolated rebuild); **PASS** (`site.yml` dry run on the live machine); `site.yml` on a fresh machine **NOT RUN** | `ops/clean-rebuild.sh` on 2026-12-11, and `site.yml --check` on 2026-12-14. Details below |
 | Build notifications | **PASS** (log + archive); Telegram **PENDING USER ACTION** (A12, optional) | `ci/notify.sh`, called from both Jenkinsfiles' `post`. Its output is in every console from app build 11 and model build 1 on |
-| Screenshot of every pipeline stage | **HUMAN TASK** (now possible: both jobs have real builds) | Procedure H6 |
-| Retrain on a held-back bot style (drift story) | **PENDING APPROVAL** (it trains a separate model) | `ops/drift/prepare.sh`, details below |
+| Screenshot of every pipeline stage | **HUMAN TASK**, deferred to the report by the owner | Procedure H6; both jobs have real builds to capture |
+| Retrain on a held-back bot style (drift story) | **DEFERRED** (it trains a separate model; not run) | `ops/drift/prepare.sh`, details below |
+| Remaining technical failures and security findings | **DONE** where infrastructure could fix them (2026-12-14) | Details below |
 | Final dashboard polish | **DONE** (review); no change needed | Details below |
 | Innovation and MLOps talking points | **DONE** | [DEMO.md](DEMO.md) explanations and viva Q&A |
+
+### Technical fixes (2026-12-14)
+
+Infrastructure only. The 226 frozen files and `model.txt` (`fa5c9d9d…`) are
+unchanged.
+
+| Item | Result | Where |
+|---|---|---|
+| NFR-04 over the whole load run | +44 % FAIL → **PASS** at +13.9 % and +16.3 % (two 1,800-game runs). metrics-server every 15 s, HPA +8 pods per step, verdict from Elasticsearch | [PHASE5_GATE.md](PHASE5_GATE.md#load-balancing) |
+| One pod at 40 games | p95 162.7 ms at 0.5 CPU → **5.4 ms** at the new 1000m limit | [PHASE5_GATE.md](PHASE5_GATE.md#single-pod-latency) |
+| Frontend CVEs | 3 CRITICAL, 77 HIGH → **0 CRITICAL, 3 HIGH** on `nginx:1.30-alpine`. The 3 HIGH wait for an upstream BusyBox rebuild | [PHASE5_GATE.md](PHASE5_GATE.md#image-scanning-nfr-08-srs-62-step-9) |
+| AVD-KSV-0108 | **Gone**: no ExternalName Service; the game calls the ingress controller by its DNS name | `k8s/minotaur-decide.yaml` |
+| Nightly training | Failed every night at Train → **suspended**. FR-M-14's 02:00 run is not met until the team decides (R12) | `Jenkinsfile.model` |
+| SRS | Documentation corrections only; requirement changes still need decisions | [SRS_RECONCILIATION.md](SRS_RECONCILIATION.md) |
 
 ### Clean rebuild (2026-12-11)
 
@@ -80,7 +97,7 @@ returned 2 when the scan had not run, and that failed the `post` step. Commit
 `0d4fd83` wraps it in an `if`, and app build 11 confirmed the notification
 runs after an early failure.
 
-### Drift experiment (prepared, not run)
+### Drift experiment (prepared, not run; deferred by the owner)
 
 `ops/drift/prepare.sh` produced
 `ops/out/drift-20261211T141143Z/`. The three configs were validated by the

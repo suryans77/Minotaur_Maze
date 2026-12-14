@@ -1044,6 +1044,12 @@ games inside 20 ms. NFR-01 holds only if the load is spread across at least
 5–6 pods. The 40-game cluster test is `ops/load-test.sh` (Phase 5, approval
 A5).
 
+*Update, 2026-12-14.* The pod's CPU limit is now 1000m (`6756b7b`). At
+40 games on one pod, `minotaur:18` gives p95 162.7 ms at 0.5 CPU and
+**5.4 ms at 1.0 CPU**, with no late ticks
+([PHASE5_GATE.md](PHASE5_GATE.md#single-pod-latency)). The pipeline's latency
+gate keeps 0.5 CPU.
+
 **Full verdict.** `trainer verdict` was run on the metadata recorded after the
 8-game latency run, with the same `model.txt` (SHA-256 `fa5c9d9d…`):
 
@@ -1084,7 +1090,8 @@ Train mode behaves as before. These were added:
   maze, and `trainer train` refuses them for today's rules. The nightly run
   (`MODE=train`, Elasticsearch) will therefore fail at Train until a Phase
   4c dataset is recorded and listed. That is a team decision; nothing was
-  changed in `model/config.yaml`.
+  changed in `model/config.yaml`. It did fail every night, so the 02:00
+  schedule was suspended on 2026-12-14 (`621d84d`, SRS_RECONCILIATION R12).
 - **Verify through the Service.** Ten requests to `http://minotaur/health`
   from inside the game pod, all answering the new version. Then the
   `config_hash` of the running game build is compared with the model
@@ -1160,6 +1167,8 @@ the app job through the webhook.
 
 **Model job (`minotaur-model`).** Created from the `jenkins` role's template
 (HTTP 200, 6 parameters, `githubPush` and nightly `0 2 * * *` triggers).
+The nightly trigger was removed on 2026-12-14 (`621d84d`); the live job now
+has only the push trigger.
 
 | Build | Started by | Mode | Result | What it shows |
 |---|---|---|---|---|
@@ -1177,13 +1186,15 @@ the app job through the webhook.
 | #12 | UNSTABLE | After model build #1: fun check 56.67 % PASS, deployed, smoke test passed. UNSTABLE only because `app_deployed` could not reach ELK (stopped then) |
 | #13, #14 | UNSTABLE | Same reason. #14 deployed the NFR-04 fix (`9ef0ed2`) |
 | #15 | **SUCCESS** | With ELK up; `app_deployed` and `pipeline_run` recorded |
+| #16–#19 | **SUCCESS** | 2026-12-14: Ansible check-mode fix, gate docs, the AVD-KSV-0108 change, the HPA step, `nginx:1.30-alpine`, the CPU limit. #19 (`6756b7b`) is live |
 
 **Deployed state (2026-12-14).**
 
 - `game`, `frontend` and `minotaur` run the latest app build's images
-  (`:15` on 2026-12-14), 2 Ready pods each; HPA 2–10 and three PDBs.
+  (`:19` at the time of writing), 2 Ready pods each at rest; HPA 2–10 and
+  three PDBs.
 - The app pipeline's "Production model" stage copies the model that
-  production serves into its `minotaur` image. So `minotaur:15` carries
+  production serves into its `minotaur` image. So each `minotaur:<build>` carries
   `model-p4c-r2`, the same as the `minotaur:model-p4c-r2` image that model
   build #5 deployed. `ops/verify-model.sh` therefore checks the model
   baked into each pod, not the image tag: `model_version` `model-p4c-r2`,

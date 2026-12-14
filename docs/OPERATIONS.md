@@ -24,7 +24,16 @@ Checked on 2026-12-14:
 1. Start Docker Desktop and wait until it reports that the engine is
    running.
 2. `minikube start`. The pods come back on the same images. HPA and PDBs are
-   unchanged.
+   unchanged. `minikube start` re-applies its enabled addons, which can put
+   metrics-server's sampling back to 60 s, so the HPA reacts up to a minute
+   late. Check with `kubectl -n kube-system get deploy metrics-server -o
+   jsonpath='{..args}'`; the role below sets 15 s again, and changes
+   nothing if it is already set:
+
+   ```bash
+   ansible-playbook -i ansible/inventory/hosts.yml ansible/site.yml --tags minikube \
+     --vault-password-file ~/.config/minotaur/vault-pass
+   ```
 3. The `ingress-forward` unit retries on its own; `curl -s
    localhost:8081/api/info` answers within a minute.
 4. Start ELK (row above). Then `docker ps` shows `minotaur-logstash` as
@@ -52,8 +61,9 @@ every decision falls back with `config_mismatch`.
 | What | Command | Where the evidence goes |
 |---|---|---|
 | Whole project from a clean copy, isolated (port 18090) | `ops/clean-rebuild.sh` (or `--head`) | `ops/out/clean-rebuild-*` |
-| 40-game load test **(live)** | `CONFIRM=yes ops/load-test.sh` | `ops/out/load-*` |
-| Per-pod spread from saved logs | `ops/request_distribution.py --from-dir ops/out/load-*/logs --min-requests 50` | stdout, `--json-out` |
+| 40-game load test **(live)**: 1,800 games, about 12 minutes of load plus a 4-minute scale-down watch. ELK must be up (the NFR-04 verdict is counted in Elasticsearch) | `CONFIRM=yes ops/load-test.sh` | `ops/out/load-*` |
+| Per-pod spread over any window, from Elasticsearch (complete) | `set -a; . ./.env; set +a; ops/request_distribution.py --from-es http://localhost:9200 --after <UTC> --before <UTC> --min-requests 0 --intervals 10` | stdout, `--json-out` |
+| Per-pod spread from saved pod logs (short runs only: the kubelet rotates logs at 10 MiB) | `ops/request_distribution.py --from-dir ops/out/load-*/logs --min-requests 0` | stdout, `--json-out` |
 | Zero-downtime rollout **(live)** | `CONFIRM=yes ops/zero-downtime-test.sh game` | `ops/out/zdt-*` |
 | Rollback **(live)** | `CONFIRM=yes ops/rollback.sh minotaur` | stdout |
 | Fallback on Minikube **(live)** | `CONFIRM=yes ops/fallback-test.sh` | `ops/out/fallback-*` |
@@ -97,7 +107,9 @@ so the checks still run; every write is skipped.
 | Nightly model build fails at Train with a rules/maze mismatch | `model/config.yaml` lists Phase 3 dataset runs | Team decision ([SRS_RECONCILIATION.md](SRS_RECONCILIATION.md) R12). `DATA_SOURCE=simulate` for a manual run |
 | HPA `TARGETS <unknown>` | metrics-server not ready, or no CPU request | `minikube addons enable metrics-server`; `kubectl top pods`. Requests are set in `k8s/minotaur.yaml` |
 | HPA does not go above 2 under load | Load not reaching minotaur (fallbacks?), or CPU below 35 % | `ops/watch-scaling.sh`; check `fallback` events; check that games run (bots output) |
-| Requests uneven across minotaur pods | Keep-alive connections; pods added mid-run | Judge the steady window ([PHASE5_GATE.md](PHASE5_GATE.md#load-balancing)) |
+| HPA reacts about a minute late | metrics-server back at `--metric-resolution=60s` (after `minikube start`) | `kubectl -n kube-system get deploy metrics-server -o jsonpath='{..args}'`; run the `minikube` tag (start-up step 2) |
+| Requests uneven across minotaur pods | Game not going through ingress-nginx; pods added mid-run; a short run | `kubectl -n minotaur get deploy game -o jsonpath='{..env}'` shows the controller's DNS name; judge per 10 s slice and over a sustained run ([PHASE5_GATE.md](PHASE5_GATE.md#load-balancing)) |
+| Load-test pod-log totals look wrong on a long run | Kubelet log rotation (10 MiB) | Use the Elasticsearch numbers (`--from-es`) |
 | WebSocket closes with 1013 at game start | That game pod is draining (rollout) | Start again. Games in progress are not affected |
 | Every decision a `fallback` with `deadline` | minotaur overloaded or scaled to 0 | `kubectl -n minotaur get hpa,pods`; restore replicas |
 | Pods `Pending` | Node memory | `kubectl describe pod`; stop ELK or give WSL more memory (A13) |

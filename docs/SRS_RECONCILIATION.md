@@ -1,7 +1,42 @@
-# Proposed SRS reconciliation
+# SRS reconciliation
 
-**Status: PROPOSAL. `docs/SRS.md` has not been edited.** Each item below
-states:
+## Status (2026-12-14)
+
+`docs/SRS.md` was edited once, for **documentation corrections only**: its
+section "Documentation corrections, Phases 4–6 (2026-12-14)" lists each
+one. They describe behaviour that is implemented, committed and verified,
+and none changes what a requirement asks for. Every other item stays a
+proposal: it would change a requirement's meaning, so it needs the team's
+decision.
+
+| # | Status | Notes |
+|---|---|---|
+| R1 FR-G-03 active exit | **DECISION NEEDED** | Implemented as "furthest from the start". The start cell is random over 12 cells shared 4/4/4 between the exits, so the active exit still varies from game to game, but it is not "chosen at random" as written |
+| R2 FR-G-06 speeds | **PARTLY APPLIED** | The committed speeds (0.81/0.8) are now in SRS 3.2 as committed values. The new invariant "the player is always faster" (enforced by the loader) changes a requirement: decision needed |
+| R3 FR-G-17 start cells | **NO CHANGE NEEDED** | 12 start cells, all at least 20 cells from every exit, chosen at random: this satisfies FR-G-17 as written. The 4/4/4 balance is an addition, not a contradiction |
+| R4 FR-G-20 Minotaur start | **DECISION NEEDED** | Implemented within `start_radius` 6 of the centre, a narrower set than the SRS's "walkable cells outside every safe zone" |
+| R5 FR-M-03 patrol | **DECISION NEEDED** | The ML Minotaur waits on the predicted path; the rule-based one patrols |
+| R6 Appendix E `end.minotaur` | **APPLIED** | Documentation correction |
+| R7 FR-M-07 training data | **DECISION NEEDED** | `model-p4c-r2` was trained on simulated games. Tied to R12 |
+| R8 FR-M-18 | **NO CHANGE NEEDED** | 10/10 checkpoints |
+| R9 SRS 3.2 values | **APPLIED** | Committed-value column added; starting values kept |
+| R10 FR-M-13 / FR-G-14 tag | **APPLIED** | Documentation correction: an approved model promoted unchanged keeps its own version as tag and label |
+| R11 FR-M-14 trigger paths | **APPLIED** | `features/` and `model/approved/` added |
+| R12 nightly 02:00 | **DECISION NEEDED; schedule suspended** | Every nightly run failed at Train: `model/config.yaml` (frozen) lists only Phase 3 datasets, and a nightly model that passed its gates would replace the approved `model-p4c-r2`. The cron line is commented out (`621d84d`), so FR-M-14's 02:00 run is **not met** until the team records Phase 4c datasets, lists them, and decides whether a nightly model may replace the approved one |
+| R13 FR-D-15 trainer as a Job | **DECISION NEEDED** | The trainer runs as a container in the model pipeline. There is no Kubernetes Job in the cluster, and CR-05 lists "Job" among the objects that cover it |
+| R14 NFR-05 wording | **DECISION NEEDED** (low risk) | The live tests refused no game start (A6: 0 refused, 0 dropped), but a start sent to a draining pod can still be refused with 1013 |
+| R15 NFR-04 window | **MET as written, for a sustained run; DECISION NEEDED** on duration | Read from Elasticsearch (the Kibana panel's source) over every request of the whole run, every pod: within ±20 % in two 1,800-game runs (+13.9 %, +16.3 %; [PHASE5_GATE.md](PHASE5_GATE.md#load-balancing)). The two starting pods carry all the load until scale-up (23–38 s), so a run shorter than about 6 minutes still fails the whole-run reading. Every 10 s slice is within 2.4 %. Decision: state the measurement window, e.g. "over a sustained load of at least 10 minutes", or "per interval at constant replica count". The original steady-window proposal below is no longer needed for a long run. ELK is no longer optional for the load test: pod logs rotate |
+| R16 per-request balancing | **RESOLVED** | ingress-nginx balances each decision (SRS 5 and Appendix D corrected). The ExternalName Service it first used was removed (AVD-KSV-0108) |
+| R17 NFR-12 RAM | **DECISION NEEDED** | The WSL VM is 7.4 GiB (`.wslconfig` empty). Everything, ELK included, ran within it on 2026-12-14, with about 2.5 GB available during the load test |
+| R18 Appendix C ngrok unit | **DECISION NEEDED** | The running unit differs from Appendix C |
+| R19 Trivy | **NO CHANGE NEEDED** | |
+| R20 notification | **NO CHANGE NEEDED** | The build log and archived `notification.json` notify; Telegram is optional |
+| R21 CR-11 demo change | **DECISION NEEDED** | A faster-Minotaur demo needs a measured setting |
+| R22 SRS 10.2 pipeline time | **MET** | App builds 12–19: 133–210 s, under 5 minutes |
+
+## The original proposal
+
+Each item below states:
 
 - where the implementation, as frozen in `7def85f` plus the Phase 5/6
   infrastructure (`a0bb8bf`..`2739263`), differs from the written SRS;
@@ -47,4 +82,4 @@ updates the SRS to the frozen system, never the other way round.
 | R19 | 6.2 step 9 Trivy "reports only" | As specified. Implemented as a stage that can turn UNSTABLE, never FAILED | — | None |
 | R20 | 6.2 step 13 "Notify the result" | Always logged and archived as `notify/notification.json`. Telegram delivery only with the optional credentials | Credentials are yours to add | "…notified in the build log and, when configured, by Telegram" |
 | R21 | CR-11 / demo step 3: push a Minotaur speed change, "a visibly faster Minotaur" | With the player always faster (R2) and the ML Minotaur at 56.7 %, near the 60 % ceiling, a faster Minotaur needs a faster player too. Whether, say, 0.9/0.91 stays inside the band is **not measured**. 0.7/0.71 measured 49.5 % (Phase 4c sweep, 200 games): visibly **slower**, inside the band | Frozen balance | Demo a measured change (0.7/0.71: slower Minotaur, fun check passes) and a deliberately broken one (demo step 5). Or measure 0.9/0.91 first (a local fun-check on a scratch config; approval, since it explores balance) |
-| R22 | 10.2: pipeline under 5 minutes | Not measured for the current pipeline. Run #9 took 177.8 s and stopped early | — | Measure at A4 |
+| R22 | 10.2: pipeline under 5 minutes | Not measured for the current pipeline. Run #9 took 177.8 s and stopped early | — | Measure at A4 (since measured: see the status table) |

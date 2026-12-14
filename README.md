@@ -120,8 +120,9 @@ ops/clean-rebuild.sh                                                           #
 8. Smoke test.
 9. Deploy event and notification.
 
-**Model (`Jenkinsfile.model`, pushes under `model/` or `features/`, and
-02:00).**
+**Model (`Jenkinsfile.model`, pushes under `model/` or `features/`, or by
+hand; the 02:00 schedule is suspended, see `docs/SRS_RECONCILIATION.md`
+R12).**
 
 1. Data, then train.
 2. Quality, fun and latency gates, then the verdict. A failing gate stops

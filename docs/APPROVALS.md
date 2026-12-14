@@ -10,9 +10,9 @@ Docker Hub, Elasticsearch, or the host. Each step was a separate approval.
 | A1 a, b, c: stage the model, commit, push | **DONE** | Pushed normally, no force. `model.txt` `fa5c9d9d…` |
 | A2: create the `minotaur-model` job | **DONE** | HTTP 200, 6 parameters |
 | A3: promote `model-p4c-r2` | **DONE** | Model build #1 UNSTABLE (config mismatch, by design), #5 SUCCESS |
-| A4: re-run the app pipeline | **DONE** | App build #12 (fun 56.67 %), #15 SUCCESS |
+| A4: re-run the app pipeline | **DONE** | App build #12 (fun 56.67 %), #15 SUCCESS; since then #16–#19 SUCCESS (#19 live) |
 | A5: 40-game load test | **DONE** | Scaling and p95 PASS; NFR-04 FAIL before A5b |
-| A5b: NFR-04 fix through ingress-nginx | **DONE** | `9ef0ed2`; NFR-04 steady window PASS, worst +0.1 % |
+| A5b: NFR-04 fix through ingress-nginx | **DONE** | `9ef0ed2`; NFR-04 steady window PASS, worst +0.1 %. The whole run passed only after the 2026-12-14 scale-up fix (`bab3e9c`): +13.9 % and +16.3 % in two 1,800-game runs. The ExternalName Service was replaced (`a170488`). The A5 and A5b text below is the request as written; the load test now needs ELK up ([OPERATIONS.md](OPERATIONS.md)) |
 | A6: zero downtime | **DONE** | PASS for game, minotaur and frontend |
 | A7: rollback | **DONE** | PASS, both directions |
 | A8: fallback on Minikube | **DONE** | PASS, 12/12 games |
@@ -202,7 +202,9 @@ committed only after its Jenkins credential exists (A11, step 5).
   curl -gs -o /dev/null -w '%{http_code}\n' -u "$JENKINS_USER:$JENKINS_API_TOKEN" \
     http://localhost:8080/job/minotaur-model/api/json      # 200
   ```
-- **The nightly run.** After the job's first build, Jenkins registers the
+- **The nightly run** (suspended since 2026-12-14, `621d84d`: the cron line
+  in `Jenkinsfile.model` is commented out; see SRS_RECONCILIATION R12).
+  As first written: after the job's first build, Jenkins registers the
   `Jenkinsfile.model` triggers, so a `MODE=train` run from Elasticsearch
   starts every night at 02:00.
   - That run **cannot produce or deploy a model**. `trainer` stops before
@@ -358,6 +360,9 @@ committed only after its Jenkins credential exists (A11, step 5).
   the app pipeline. Then re-run A5.
   ```bash
   git apply ops/nfr04/decide-via-ingress.patch
+  # Applied as 9ef0ed2. Since a170488 the ExternalName Service below is
+  # gone: the game calls the controller by its DNS name and the Ingress
+  # matches that host (k8s/minotaur-decide.yaml, AVD-KSV-0108).
   git add -- k8s/minotaur-lb.yaml k8s/game.yaml k8s/kustomization.yaml
   git commit -m "k8s: balance minotaur decisions per request through ingress-nginx (NFR-04)"
   git push origin main      # starts the app pipeline, which applies k8s/

@@ -48,7 +48,8 @@
     # The addon ships metrics-server with --metric-resolution=60s, so the HPA
     # saw new CPU load up to a minute late, and the first pods carried a
     # 40-game load alone for about 55 s (NFR-03/NFR-04, docs/PHASE5_GATE.md).
-    # `minikube start` re-applies the addon's manifest, so this runs after it.
+    # `minikube start` re-applies enabled addons, which can reset it, so this
+    # runs after the addons, on every run of the role (no change if set).
     - name: Read the metrics-server arguments
       check_mode: false  # read-only: also runs under --check
       ansible.builtin.command:
