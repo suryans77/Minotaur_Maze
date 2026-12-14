@@ -998,12 +998,12 @@ SHA-256 at every step: `model.txt` is
 
 | # | Status | Evidence (2026-12-11) |
 |---|---|---|
-| G1 | **PENDING** (approval: [APPROVALS.md](APPROVALS.md) A2–A4) | `Jenkinsfile.model` has a promote mode for an approved, unchanged model (below). The cluster still runs build 8: `rule-based`, Phase 3 config `d68fc1a5a611c6c5` |
-| G2 | **PENDING** (approval A10: it trains a gate-test candidate) | `GATE_TEST=untrained` trains a deliberately weak candidate that is never published. Phase 4 local evidence: the verdict blocked the dev model at the fun gate |
+| G1 | **PASS** (live, model build 5, 2026-12-11; re-checked 2026-12-14) | `minotaur-model` #5 (`MODE=promote`) took `model-p4c-r2` through the gates and deployed it. `ops/verify-model.sh model-p4c-r2`: every pod's `model.txt` matches `SHA256SUMS` (`fa5c9d9d…`), `/health` and `/api/info` report `model-p4c-r2`, and Kibana counts its events. See [Live delivery](#live-delivery-2026-12-11-to-2026-12-14) |
+| G2 | **PASS** (live, model build 6) | `minotaur-model` #6 (`MODE=train DATA_SOURCE=simulate GATE_TEST=untrained`): quality gate **FAIL**, 36.7 % against production's 45.7 %, visible in the console and the verdict. Build image, Publish and Deploy were skipped; production unchanged |
 | G3 | **PASS** (local, reproduced) | Fun gate: **56.67 % (34/60)**, 26 escaped, 0 timeouts, 0 fallbacks |
 | G4 | **PASS** (local, reproduced) | Quality at 50 %: **45.69 %** (143/313, 95 % CI 40.3–51.2 %) vs production (rule-based) and nearest exit 1.92 %. Floor: **10/10** checkpoints above 33.3 %. Aimless bots, never trained on: 41.5 % mean |
 | G5 | **PASS** (Phase 4c record, not re-run) | 56.7 % vs 28.0 % for the rule-based Minotaur, 1,000 games each (see [Phase 4c](#phase-4c-new-layout-and-path-prediction)) |
-| G6 | **PASS** on Docker Compose (Phase 4); **PENDING** on Minikube (approval A8) | `ops/fallback-test.sh` scales minotaur to 0 under 12 bot games and counts `fallback` events by reason |
+| G6 | **PASS** on Docker Compose (Phase 4) and on Minikube (A8, 2026-12-11) | `ops/fallback-test.sh` (`ops/out/fallback-20261211T164402Z`): minotaur scaled to 0 under 12 bot games, 12/12 complete, 770 `fallback` events with reason `error`; restored afterwards |
 
 ### Gates reproduced against the exact model file
 
@@ -1117,8 +1117,9 @@ exist:
 - `model_trained` and `model_deployed` events with the gate values;
 - `reason` on `fallback` events.
 
-`model-p4c-r2` appears there from its first deployed decision. ELK is
-stopped today, so this is pending approval A9.
+`model-p4c-r2` appears there from its first deployed decision. Verified
+under A9 on 2026-12-11 (387,914 events with `model-p4c-r2`) and again on
+2026-12-14.
 
 ### Delivery state (2026-12-11, later)
 
@@ -1144,3 +1145,62 @@ stopped today, so this is pending approval A9.
 
   Against the running build 8 it reports FAIL, as it should (rule-based,
   no model file). G1 is **PENDING APPROVAL** (A1c, A2, A3, A4, A9).
+
+The rest of this list is history. The next section records what happened
+when the approvals were given.
+
+### Live delivery (2026-12-11 to 2026-12-14)
+
+All the approvals in [APPROVALS.md](APPROVALS.md) A1 to A11 and A14 were
+given. The steps below ran live. Raw consoles and logs are in the
+git-ignored `ops/out/` (`ops/out/jenkins/` for the Jenkins consoles).
+
+**Push.** `main` was pushed normally (no force) to GitHub. Each push started
+the app job through the webhook.
+
+**Model job (`minotaur-model`).** Created from the `jenkins` role's template
+(HTTP 200, 6 parameters, `githubPush` and nightly `0 2 * * *` triggers).
+
+| Build | Started by | Mode | Result | What it shows |
+|---|---|---|---|---|
+| #1 | user | promote | UNSTABLE | Every gate PASS: quality 0.4569 vs 0.0192, fun 0.5667 (34/60), latency p95 2.975 ms, baseline 10/10. `model.txt` in the image is `fa5c9d9d…`. Deployed through Ansible with the vault credential. UNSTABLE by design: the running game build still had the Phase 3 config (`d68fc1a5` vs `711383d1`), so decisions fell back with `config_mismatch` |
+| #2 | push | train | FAILURE | A push was judged as "no previous successful build" (UNSTABLE builds do not count) and ran train mode. It failed at Data with ELK down; nothing was trained or deployed. Fixed in `e274b6a` |
+| #3, #4 | push | train | NOT_BUILT | The fix: a push that does not touch `model/` does nothing |
+| #5 | user | promote | **SUCCESS** | Gates PASS again (latency p95 2.954 ms). After app build 12 had deployed the Phase 4c game config, `/api/info` reports `model-p4c-r2`. `model_deployed`, `model_trained` and `pipeline_run` reached ELK |
+| #6 | user | train, `GATE_TEST=untrained` | FAILURE (intended) | **G2**: quality 36.7 % vs 45.7 %, FAIL. No image, no publish, no deploy |
+
+**App job (`minotaur-maze`).**
+
+| Build | Result | What it shows |
+|---|---|---|
+| #10, #11 | FAILURE | The FR-D-23 fun check measured 30.0 % against the rule-based production Minotaur and refused the Phase 4c game config, as the ordering constraint above predicted. Nothing was deployed. #10 also exposed the `post` bug fixed in `0d4fd83` |
+| #12 | UNSTABLE | After model build #1: fun check 56.67 % PASS, deployed, smoke test passed. UNSTABLE only because `app_deployed` could not reach ELK (stopped then) |
+| #13, #14 | UNSTABLE | Same reason. #14 deployed the NFR-04 fix (`9ef0ed2`) |
+| #15 | **SUCCESS** | With ELK up; `app_deployed` and `pipeline_run` recorded |
+
+**Deployed state (2026-12-14).**
+
+- `game`, `frontend` and `minotaur` run the latest app build's images
+  (`:15` on 2026-12-14), 2 Ready pods each; HPA 2–10 and three PDBs.
+- The app pipeline's "Production model" stage copies the model that
+  production serves into its `minotaur` image. So `minotaur:15` carries
+  `model-p4c-r2`, the same as the `minotaur:model-p4c-r2` image that model
+  build #5 deployed. `ops/verify-model.sh` therefore checks the model
+  baked into each pod, not the image tag: `model_version` `model-p4c-r2`,
+  and `model.txt` `fa5c9d9d…`.
+- `/api/info`: `model_version` `model-p4c-r2`.
+
+**Rollback (A7).** `ops/rollback.sh`: `rollout undo` to the rule-based
+image, then back to `model-p4c-r2`, about 10 s each.
+
+**Restart on 2026-12-14.** WSL and Docker Desktop had restarted. Recovery
+steps:
+
+1. `minikube start`. All pods recovered on the same images.
+2. Logstash exited 127. Its single-file bind mount had gone stale, which
+   happens after a Docker Desktop restart. `3a15a99` mounts directories
+   instead.
+3. Four bot games.
+
+After that, `ops/verify-model.sh model-p4c-r2` passed every check,
+including 4,086 Kibana events in the last hour.

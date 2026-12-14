@@ -15,7 +15,22 @@ local.
 | App | `kubectl -n minotaur get deploy,hpa,pdb,pods` | All Ready. HPA `TARGETS` a percentage, not `<unknown>` |
 | Jenkins | `systemctl is-active jenkins` | `active` |
 | Webhook tunnel | `systemctl is-active ngrok` | `active`. GitHub → Settings → Webhooks → Recent deliveries shows 200 |
-| ELK (if needed) | `docker compose -f docker-compose.elk.yml --env-file .env up -d --force-recreate` **(live)**; `--force-recreate` re-stages Docker Desktop's bind mounts, which go stale after a restart (named volumes are kept) | Kibana at `localhost:5601` |
+| ELK (if needed) | `docker compose -f docker-compose.elk.yml --env-file .env up -d` **(live)**. The config is mounted as directories, which survive a Docker Desktop restart. If a container still exits with 127 ("not a directory"), add `--force-recreate`; named volumes, including the Elasticsearch data, are kept | Kibana at `localhost:5601` |
+
+### After a WSL or Docker Desktop restart
+
+Checked on 2026-12-14:
+
+1. Start Docker Desktop and wait until it reports that the engine is
+   running.
+2. `minikube start`. The pods come back on the same images. HPA and PDBs are
+   unchanged.
+3. The `ingress-forward` unit retries on its own; `curl -s
+   localhost:8081/api/info` answers within a minute.
+4. Start ELK (row above). Then `docker ps` shows `minotaur-logstash` as
+   `healthy`.
+5. `/api/info` shows `rule-based` until the first decisions are made. Play
+   or run a few bot games, then `ops/verify-model.sh model-p4c-r2`.
 
 ## Checks (read only)
 
@@ -57,8 +72,19 @@ every decision falls back with `config_mismatch`.
 | By hand **(live)** | `ansible-playbook -i ansible/inventory/hosts.yml ansible/deploy.yml -e build_number=<n> -e dockerhub_namespace=suryans77` |
 | Model by hand **(live)** | `ansible-playbook -i ansible/inventory/hosts.yml ansible/deploy-model.yml -e model_build=<n> -e model_tag=model-p4c-r2 -e dockerhub_namespace=suryans77 -e git_commit=<sha>` |
 
-Add `--vault-password-file ~/.config/minotaur/vault-pass` to either command
-once `ansible/group_vars/all/vault.yml` exists.
+Add `--vault-password-file ~/.config/minotaur/vault-pass` to either
+command, because `ansible/group_vars/all/vault.yml` is encrypted.
+
+To dry-run the whole machine, read-only (A14):
+
+```bash
+ansible-playbook -i ansible/inventory/hosts.yml ansible/site.yml --check --diff \
+  --vault-password-file ~/.config/minotaur/vault-pass \
+  -e k8s_cluster_sync_jenkins_kubeconfig=false --skip-tags ingress_forward
+```
+
+Expected: `changed=0 failed=0`. Read-only tasks carry `check_mode: false`
+so the checks still run; every write is skipped.
 
 ## Troubleshooting
 
@@ -76,6 +102,8 @@ once `ansible/group_vars/all/vault.yml` exists.
 | Every decision a `fallback` with `deadline` | minotaur overloaded or scaled to 0 | `kubectl -n minotaur get hpa,pods`; restore replicas |
 | Pods `Pending` | Node memory | `kubectl describe pod`; stop ELK or give WSL more memory (A13) |
 | Kibana empty | ELK stopped, or Filebeat not shipping | Start ELK; `kubectl -n kube-system logs ds/filebeat` |
+| `minotaur-logstash` exits with 127 | A stale Docker Desktop bind mount, after a restart | `docker compose -f docker-compose.elk.yml --env-file .env up -d --force-recreate logstash`. Data is kept |
+| `minikube status` fails after a reboot | Docker Desktop not running | Start Docker Desktop, then `minikube start` |
 | `ansible-playbook` asks for a vault password | `vault.yml` exists | `--vault-password-file …`; in Jenkins the `ansible-vault-password` credential |
 | Trivy stage UNSTABLE | Scanner or DB download problem | Report only. The build result is unaffected; see the archived `*.err` |
 | Rollback needed | Bad model or app build | `kubectl -n minotaur rollout undo deployment/<name>` |

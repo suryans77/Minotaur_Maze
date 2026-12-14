@@ -1,8 +1,31 @@
-# Protected operations awaiting approval
+# Protected operations and their approvals
 
 Everything in this file changes a live system: the Minikube cluster, Jenkins,
-Docker Hub, Elasticsearch, or the host. None of it has been run. Each step is
-a separate approval; approving one does not approve the next.
+Docker Hub, Elasticsearch, or the host. Each step was a separate approval.
+
+## Status (2026-12-14)
+
+| Step | Status | Result |
+|---|---|---|
+| A1 a, b, c: stage the model, commit, push | **DONE** | Pushed normally, no force. `model.txt` `fa5c9d9d…` |
+| A2: create the `minotaur-model` job | **DONE** | HTTP 200, 6 parameters |
+| A3: promote `model-p4c-r2` | **DONE** | Model build #1 UNSTABLE (config mismatch, by design), #5 SUCCESS |
+| A4: re-run the app pipeline | **DONE** | App build #12 (fun 56.67 %), #15 SUCCESS |
+| A5: 40-game load test | **DONE** | Scaling and p95 PASS; NFR-04 FAIL before A5b |
+| A5b: NFR-04 fix through ingress-nginx | **DONE** | `9ef0ed2`; NFR-04 steady window PASS, worst +0.1 % |
+| A6: zero downtime | **DONE** | PASS for game, minotaur and frontend |
+| A7: rollback | **DONE** | PASS, both directions |
+| A8: fallback on Minikube | **DONE** | PASS, 12/12 games |
+| A9: ELK and its configuration | **DONE** | Kibana matches Git; 3 alert rules enabled |
+| A10: gate-test build | **DONE** | Model build #6 blocked at quality (36.7 % vs 45.7 %) |
+| A11: vault and Jenkins credential | **DONE** | `87b022f`; credential `ansible-vault-password` checked by content hash, never printed |
+| A12: Telegram | **PENDING USER ACTION** (optional) | Needs a bot token and chat ID as Jenkins credentials |
+| A13: `.wslconfig` | **PENDING APPROVAL** (optional) | Not applied; the demo ran within 7.4 GiB |
+| A14: `site.yml` check mode | **DONE** | `ok=51 changed=0 failed=0` (2026-12-14) |
+
+Evidence: [PHASE4_GATE.md](PHASE4_GATE.md#live-delivery-2026-12-11-to-2026-12-14),
+[PHASE5_GATE.md](PHASE5_GATE.md), [CHECKLIST.md](CHECKLIST.md). The rest of
+this file is the request as it was written before the approvals.
 
 State when this was written (2026-12-11, read-only checks):
 
@@ -44,7 +67,7 @@ it.
 
 ## A1. Commit and push the working tree
 
-**Status: (a) and (b) DONE on 2026-12-11; (c) PENDING APPROVAL.**
+**Status: (a), (b) and (c) DONE on 2026-12-11.**
 
 | Commit | Message | Files |
 |---|---|---|
@@ -499,7 +522,7 @@ committed only after its Jenkins credential exists (A11, step 5).
    and are not logged.
 5. **Commit the encrypted vault (separate approval, after step 3):**
    ```bash
-   head -c 33 ansible/group_vars/all/vault.yml; echo   # must print $ANSIBLE_VAULT;1.1;AES256
+   head -n1 ansible/group_vars/all/vault.yml   # must print $ANSIBLE_VAULT;1.1;AES256
    git add -- ansible/group_vars/all/vault.yml
    git commit -m "ansible: encrypted vault (FR-D-20)"
    ```

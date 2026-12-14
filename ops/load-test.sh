@@ -65,7 +65,9 @@ snapshot > "$out/after.txt"
 peak=$(awk -F, 'NR > 1 && $5 != "" && $5 > max { max = $5 } END { print max + 0 }' "$out/scaling.csv")
 # Steady window: from the first sample at the peak replica count to the end of
 # the games. Pods the HPA added mid-run serve less by construction, so NFR-04
-# is judged on this window; the whole run is reported too.
+# is judged on this window, over every Ready pod (an idle one fails it). If
+# the peak came only after the games ended, NFR-04 is reported as not judged.
+# The whole run is reported too, for information.
 steady_from=$(awk -F, -v peak="$peak" 'NR > 1 && $5 == peak { print $1; exit }' "$out/scaling.csv")
 
 set +e

@@ -1,31 +1,33 @@
 # Phase 6 gate review: harden and rehearse
 
-Checked on **2026-12-11**. The game and the model are frozen. Phase 6 here
-covers documentation, a clean rebuild, notifications, the drift experiment's
-preparation, a dashboard review and the demo preparation. The human parts
-(playtest, cross-explain, rehearsals, video) are procedures only:
-[HUMAN_TASKS.md](HUMAN_TASKS.md).
+Checked on **2026-12-11**, with live results added on 2026-12-14. The game
+and the model are frozen. Phase 6 here covers documentation, a clean
+rebuild, notifications, the drift experiment's preparation, a dashboard
+review and the demo preparation. The human parts (playtest, cross-explain,
+rehearsals, video, screenshots) cannot be done by an automated review. They
+are procedures in [HUMAN_TASKS.md](HUMAN_TASKS.md), and are reported as
+**HUMAN TASK** below, not as done.
 
 ## Exit gate ([BUILD_PLAN.md](BUILD_PLAN.md), Phase 6)
 
 | Gate item | Status | Evidence |
 |---|---|---|
-| Every row of the SRS traceability matrix shown live at least once | **NOT DONE** | [TRACEABILITY.md](TRACEABILITY.md) maps every requirement to code, tests, evidence and a demo method. Live showing needs the approvals and the rehearsals |
-| Two full rehearsals end to end without a manual fix | **NOT DONE** (human) | Procedure H3 |
-| Each person has explained the full architecture without notes | **NOT DONE** (human) | Procedure H2 |
-| A 3-minute recorded demo video exists | **NOT DONE** (human) | Script in [DEMO.md](DEMO.md); procedure H4 |
+| Every row of the SRS traceability matrix shown live at least once | **HUMAN TASK** | [TRACEABILITY.md](TRACEABILITY.md) maps every requirement to code, tests, evidence and a demo method. Every automated gate behind those rows ran live on 2026-12-11 and 2026-12-14 (Phase 4 and 5 gate documents). Showing each row to the assessors happens in the rehearsals and the demo |
+| Two full rehearsals end to end without a manual fix | **HUMAN TASK** | Procedure H3 |
+| Each person has explained the full architecture without notes | **HUMAN TASK** | Procedure H2 |
+| A 3-minute recorded demo video exists | **HUMAN TASK** | Script in [DEMO.md](DEMO.md); procedure H4 |
 
 ## Phase 6 tasks
 
 | Task (Build Plan) | Status | Evidence |
 |---|---|---|
-| Second classmate playtest | **NOT DONE** (human) | Procedure H1 |
+| Second classmate playtest | **HUMAN TASK** | Procedure H1 |
 | Final balance pass | **Not applicable** | The game balance is frozen by instruction. No setting was changed |
 | README, including the Ansible Vault justification | **DONE** | `README.md` (rewritten), with the equivalent-tools paragraph |
-| Full rebuild from a clean machine state | **DONE (isolated)**; `site.yml` on a fresh machine **PENDING** | `ops/clean-rebuild.sh` on 2026-12-11, details below |
-| Build notifications | **DONE** (log + archive); Telegram **PENDING** credentials (A12) | `ci/notify.sh`, called from both Jenkinsfiles' `post` |
-| Screenshot of every pipeline stage | **NOT DONE** (human, after A3/A4) | Procedure H6 |
-| Retrain on a held-back bot style (drift story) | **PREPARED; NOT RUN** (training needs approval) | `ops/drift/prepare.sh`, details below |
+| Full rebuild from a clean machine state | **PASS** (isolated rebuild); **PASS** (`site.yml` dry run on the live machine); `site.yml` on a fresh machine **NOT RUN** | `ops/clean-rebuild.sh` on 2026-12-11, and `site.yml --check` on 2026-12-14. Details below |
+| Build notifications | **PASS** (log + archive); Telegram **PENDING USER ACTION** (A12, optional) | `ci/notify.sh`, called from both Jenkinsfiles' `post`. Its output is in every console from app build 11 and model build 1 on |
+| Screenshot of every pipeline stage | **HUMAN TASK** (now possible: both jobs have real builds) | Procedure H6 |
+| Retrain on a held-back bot style (drift story) | **PENDING APPROVAL** (it trains a separate model) | `ops/drift/prepare.sh`, details below |
 | Final dashboard polish | **DONE** (review); no change needed | Details below |
 | Innovation and MLOps talking points | **DONE** | [DEMO.md](DEMO.md) explanations and viva Q&A |
 
@@ -49,10 +51,15 @@ The running app, Minikube and ELK were not touched. Without the ignored model
 files the clean minotaur image is rule-based, as on a fresh clone. The
 pipelines supply the model.
 
-`site.yml` against a *fresh machine* has not been run. There was no spare
-machine, and running it here would act on the live demo machine. Its roles
-verify before they change anything, and the Jenkins and ngrok parts are
-opt-in.
+`site.yml` against a *fresh machine* has not been run, because there was
+no spare machine. On 2026-12-14 it ran on the live machine in check mode
+with the vault (approval A14, `ops/out/a14-20261214T105658Z`). The result
+was `ok=51 changed=0 failed=0`, with tasks from all seven roles.
+
+The first attempt stopped at the `docker` role. Check mode skips `command`,
+`uri` and `wait_for` tasks, so the asserts had nothing to read. Commit
+`e73918e` marks the 24 read-only tasks `check_mode: false`; every write is
+still skipped under `--check`. The Jenkins and ngrok parts are opt-in.
 
 ### Build notifications (SRS 6.2 step 13)
 
@@ -67,6 +74,11 @@ The script sends to Telegram only when both optional Jenkins credentials
 exist. The token goes to `curl` on stdin, never on the command line, and the
 script always exits 0: a notification never changes a build result. Nothing
 is sent externally today.
+
+App build 10 showed a bug in the `post` block: `ls trivy/*.json && echo`
+returned 2 when the scan had not run, and that failed the `post` step. Commit
+`0d4fd83` wraps it in an `if`, and app build 11 confirmed the notification
+runs after an early failure.
 
 ### Drift experiment (prepared, not run)
 
@@ -91,7 +103,7 @@ hypothesis until measured.
 
 | Check | Result |
 |---|---|
-| Saved objects | 49 in 6 files: 4 dashboards, 28 visualisations, 5 data views, 5 searches |
+| Saved objects | 42 in 6 files: 4 dashboards, 28 visualisations, 5 data views, 5 searches |
 | Duplicate IDs | None |
 | Same title under different IDs | None |
 | Import | `elk/kibana/import.sh` uses `_import?overwrite=true`: idempotent by ID |
@@ -99,4 +111,7 @@ hypothesis until measured.
 | Fields | Panels read Appendix B fields (`model_version`, `reason` on `fallback` events, `latency_ms`, Kubernetes pod metadata) |
 | Gaps | No CPU or memory panel. These are not in Elasticsearch, since there is no Metricbeat; `kubectl top` covers them. The gameplay heatmap draws the Phase 4c walls; catches recorded on the old maze plot over them unless filtered by date (Phase 4c decision 1) |
 
-No saved object was changed or applied. Import is approval A9.
+No saved object was changed. They were imported under approval A9 on
+2026-12-11 (`ansible/elk.yml`, `changed=0` on re-run). `check_kibana` then
+found 42 objects in Git, 42 exported from Kibana and 4 dashboards: Kibana
+matches Git (`ops/out/elk-20261211T164827Z`).

@@ -6,22 +6,23 @@ Checked on **2026-12-11** on the demo machine:
 - Minikube v1.37, docker driver, 6 GB cap; the node reports 16 CPUs.
 - metrics-server and ingress addons enabled.
 
-The work is committed locally on `main` (`a0bb8bf`..`2739263`, seven
-commits on top of `7def85f`) and **not pushed**.
-Nothing in this phase has been applied to the cluster or run in Jenkins:
-every live step waits for approval ([APPROVALS.md](APPROVALS.md)). The
-gameplay and the model are unchanged (final audit, frozen-file comparison).
+The design below was written and reviewed on 2026-12-11. It was then
+pushed and run live on 2026-12-11 and re-checked on 2026-12-14, after a
+Docker Desktop restart. The live results are in the table below; the
+evidence is in the git-ignored `ops/out/` directories it names. The
+gameplay and the model are unchanged: 226/226 frozen files match the
+baseline, and `model.txt` is `fa5c9d9d…` in every pod.
 
 ## Exit gate ([BUILD_PLAN.md](BUILD_PLAN.md), Phase 5)
 
 | Gate item | Status | Evidence |
 |---|---|---|
-| Under load, `minotaur` scales to at least 6 pods and p95 latency returns under 20 ms | **PENDING** (approval A5) | HPA written and accepted by a server-side dry run. The test is `ops/load-test.sh`. Measured locally: one 0.5-CPU pod at 40 games gives p95 128.6 ms (FAIL), and at 8 games 2.8 ms. So the criterion depends on the HPA spreading the load. Not yet measured on the cluster |
-| Requests spread across pods within ±20 % of the mean | **PENDING** (approval A5); **expected to FAIL as deployed today** | `ops/request_distribution.py` computes it from the pods' own `http_request` events (10 unit tests). An offline experiment with the game's unchanged client shows per-connection balancing (kube-proxy) misses ±20 % by far (up to +291 % after a scale-up), while per-request balancing stays within 0.1 %. A prepared, infrastructure-only fix (`ops/nfr04/decide-via-ingress.patch`) waits for approval A5b. See [Load balancing](#load-balancing) |
-| A deploy during 10 running bot games drops zero games and zero requests | **PENDING** (approval A6) | `ops/zero-downtime-test.sh`: 12 games plus a curl loop during `rollout restart`. Games refused at start (close 1013) are counted separately from games dropped mid-game |
-| `kubectl rollout undo` restores the previous model in one command | **PENDING** (approval A7) | `ops/rollback.sh`. The deploy role annotates `change-cause` per revision. `revisionHistoryLimit` 5 |
-| gitleaks finds no plaintext secret; `ansible-vault view` shows the encrypted file | gitleaks: **PASS** (final audit). `ops/leak-check.sh`: **PASS**, 0 hits for the six real `.env` secrets in the tree, history, `ops/out/` and the last Jenkins console logs. Vault: **implemented, tested with dummy values; PENDING** your password (A11) | `ansible/scripts/vault-init.sh` builds `group_vars/all/vault.yml` (AES-256) from `.env`. The round trip, the refusals and "no value printed" were checked in a scratch tree with dummy values |
-| Ansible runs as seven roles from a short `site.yml` | **PASS** (static) | `site.yml` has 7 roles: `common`, `docker`, `k8s_cluster`, `secrets`, `elk`, `jenkins`, `deploy`. `--syntax-check` and `ansible-lint` pass. Not run against the live machine (approval) |
+| Under load, `minotaur` scales to at least 6 pods and p95 latency returns under 20 ms | **PASS** (cluster, 2026-12-11) | `ops/load-test.sh`, run 3 (`ops/out/load-20261211T163232Z`): 480/480 games complete; the HPA went from 2 to **10** pods; p95 **2.62 ms** over the whole run, 2.18 ms in the steady window. A single 0.5-CPU pod still gives p95 128.6 ms at 40 games: that local measurement is a FAIL, and is why the gate depends on the HPA |
+| Requests spread across pods within ±20 % of the mean | **PASS** in the steady window, after the A5b fix (2026-12-11) | Before the fix, run 2 (`load-20261211T162021Z`): steady window **FAIL**, worst +172.4 % (shares 1.3 %–27.2 %). After applying `ops/nfr04/decide-via-ingress.patch` (`9ef0ed2`), run 3: every pod **10.0 %**, worst **+0.1 %**. The whole run is still a FAIL at +44 %, because pods added mid-run start with fewer requests; NFR-04 is judged on the steady window over every ready pod. See [Load balancing](#load-balancing) |
+| A deploy during 10 running bot games drops zero games and zero requests | **PASS** (game, minotaur, frontend) | `ops/zero-downtime-test.sh` against each Deployment (`ops/out/zdt-game-20261211T164058Z`, `zdt-minotaur-20261211T164202Z`, `zdt-frontend-20261211T164258Z`): 12/12 games complete, 0 dropped, 0 refused, 200/200 polls answered 200, each time |
+| `kubectl rollout undo` restores the previous model in one command | **PASS** | `ops/rollback.sh` (`ops/out/rollback-20261211T160605Z`): undo from `model-p4c-r2` to the rule-based `:8` image, then undo back. About 10 s each. `/api/info` and the baked-in `model_version` followed each step. The rollout history labels each revision correctly since `e824cb2` |
+| gitleaks finds no plaintext secret; `ansible-vault view` shows the encrypted file | **PASS** | gitleaks: 0 leaks. `ops/leak-check.sh --jenkins 10` (2026-12-14): 0 hits for all six real `.env` secrets in the tree, the history, `ops/out/` and Jenkins console logs. `ansible/group_vars/all/vault.yml` is committed encrypted (`87b022f`): `head -n1` prints `$ANSIBLE_VAULT;1.1;AES256`, and it decrypts only with the password file. Jenkins uses it through the Secret file credential `ansible-vault-password` |
+| Ansible runs as seven roles from a short `site.yml` | **PASS** (live dry run, 2026-12-14) | `site.yml` has 7 roles: `common`, `docker`, `k8s_cluster`, `secrets`, `elk`, `jenkins`, `deploy`. With the vault, `--check --diff` against the live machine (`ops/out/a14-20261214T105658Z`): `ok=51 changed=0 failed=0`, with tasks from every role and no secret in the log. The ELK role also ran for real (`ansible/elk.yml`, `changed=0`), and the deploy role deployed model build 5 |
 
 ## What was built
 
@@ -143,13 +144,21 @@ The cause:
 - Pods that become Ready after the connections exist receive almost
   nothing.
 
-So, as deployed today, the live test is **expected to fail NFR-04**. The
-HPA's new pods would also stay idle, which can stop the replica count short
-of 6 (FR-D-14), because average CPU falls as idle pods join. This is a
-prediction from a stand-in, not the live measurement: A5 still decides.
+So the simulation predicted that the live test would fail NFR-04 as first
+deployed. The HPA's new pods would also stay idle, which can stop the
+replica count short of 6 (FR-D-14), because average CPU falls as idle pods
+join.
 
-**Contingency (prepared, not applied): per-request balancing through
-ingress-nginx, approval A5b.** Infrastructure only:
+**The live measurement confirmed it.** Load run 2
+(`ops/out/load-20261211T162021Z`, before the fix): 10 pods at peak, p95
+2.21 ms, but the steady window was a FAIL at +172.4 %. The pod shares ranged
+from 1.3 % to 27.2 %.
+
+**Contingency: per-request balancing through ingress-nginx (approval A5b).
+Applied on 2026-12-11 as `9ef0ed2` and deployed by app build 14.** Load run 3
+(`ops/out/load-20261211T163232Z`): every pod handled 10.0 % of requests,
+worst +0.1 % (PASS), and p95 was 2.62 ms. So the extra hop costs well under
+the 20 ms budget. Infrastructure only:
 
 - No gameplay, ML or game-server code changes. The game already reads
   `MINOTAUR_URL` (`game/app/main.py`).
