@@ -3,6 +3,17 @@
 
     ops/request_distribution.py --namespace minotaur --since 10m      # live: kubectl logs
     ops/request_distribution.py --from-dir out/logs                   # saved: <pod>.log files
+    ops/request_distribution.py --from-es http://localhost:9200 \
+        --after 2026-12-14T11:50:00Z --before 2026-12-14T12:05:00Z    # Elasticsearch (SRS 7, NFR-04)
+
+Pod logs are cut by the kubelet's log rotation (10 MiB per container): on a
+long load run, ``kubectl logs`` returns only each pod's latest file, which
+starts at a different moment for each pod, so its totals are not the run's.
+Elasticsearch keeps every event (Filebeat reads rotated files too) and is
+the method the SRS names for NFR-04 (the Kibana requests-per-pod panel).
+``--from-es`` reads the password from ``ELASTIC_PASSWORD`` (user
+``ES_USER``, default ``elastic``); it is never printed. Its latency
+percentiles are Elasticsearch's (TDigest, approximate).
 
 Counts the ``http_request`` events (SRS Appendix B) each minotaur pod logged
 for ``POST /decide`` and checks NFR-04: every pod that served the window
@@ -26,11 +37,14 @@ nothing to judge.
 from __future__ import annotations
 
 import argparse
+import base64
 import bisect
 import json
 import math
+import os
 import subprocess
 import sys
+import urllib.request
 from collections.abc import Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
@@ -101,8 +115,13 @@ def stats(values: list[float]) -> dict:
 
 def balance(per_pod: Mapping[str, list[float]], tolerance: float = TOLERANCE, min_requests: int = 1) -> dict:
     """NFR-04 verdict over the pods with at least ``min_requests`` requests."""
-    judged = {pod: len(v) for pod, v in per_pod.items() if len(v) >= min_requests}
-    skipped = sorted(pod for pod in per_pod if pod not in judged)
+    return balance_counts({pod: len(v) for pod, v in per_pod.items()}, tolerance, min_requests)
+
+
+def balance_counts(counts: Mapping[str, int], tolerance: float = TOLERANCE, min_requests: int = 1) -> dict:
+    """NFR-04 verdict from request counts per pod (see balance)."""
+    judged = {pod: n for pod, n in counts.items() if n >= min_requests}
+    skipped = sorted(pod for pod in counts if pod not in judged)
     if len(judged) < 2:
         return {
             "passed": None,
@@ -148,13 +167,30 @@ def interval_balance(
         return {"passed": None, "reason": "no requests", "judged": 0, "skipped": 0, "slices": []}
     start = min(t[0] for t in spans.values())
     end = max(t[-1] for t in spans.values())
-    slices, worst = [], None
+    windows = []
     k = 0
     while start + k * width < end:
         a, b = start + k * width, start + (k + 1) * width
         k += 1
-        pods = sorted(pod for pod, t in spans.items() if t[0] <= a and t[-1] >= b)
-        counts = {pod: bisect.bisect_left(spans[pod], b) - bisect.bisect_left(spans[pod], a) for pod in pods}
+        windows.append((a, {pod: bisect.bisect_left(t, b) - bisect.bisect_left(t, a) for pod, t in spans.items()}))
+    first_last = {pod: (t[0], t[-1]) for pod, t in spans.items()}
+    return judge_slices(windows, first_last, width, start, tolerance, min_mean)
+
+
+def judge_slices(
+    windows: list[tuple[float, Mapping[str, int]]],
+    first_last: Mapping[str, tuple[float, float]],
+    width: float,
+    start: float,
+    tolerance: float = TOLERANCE,
+    min_mean: float = 50,
+) -> dict:
+    """Judge each slice (start time, requests per pod) as interval_balance describes."""
+    slices, worst = [], None
+    for a, window in windows:
+        b = a + width
+        pods = sorted(pod for pod, (first, last) in first_last.items() if first <= a and last >= b)
+        counts = {pod: window.get(pod, 0) for pod in pods}
         mean = sum(counts.values()) / len(counts) if counts else 0
         entry = {"offset_s": round(a - start, 3), "pods": len(pods), "mean": round(mean, 1)}
         if len(pods) < 2 or mean < min_mean:
@@ -179,6 +215,83 @@ def interval_balance(
         "skipped": len(slices) - len(judged),
         "slices": slices,
     }
+
+
+DECIDE_FILTER = [
+    {"term": {"event.keyword": "http_request"}},
+    {"term": {"service.keyword": "minotaur"}},
+    {"term": {"method.keyword": "POST"}},
+    {"term": {"path.keyword": "/decide"}},
+]
+POD_FIELD = "kubernetes.pod.name.keyword"
+
+
+def es_search(url: str, index: str, body: dict) -> dict:
+    """POST a search to Elasticsearch with basic auth from the environment."""
+    user = os.environ.get("ES_USER", "elastic")
+    password = os.environ.get("ELASTIC_PASSWORD")
+    if not password:
+        raise SystemExit("--from-es needs ELASTIC_PASSWORD in the environment")
+    token = base64.b64encode(f"{user}:{password}".encode()).decode()
+    request = urllib.request.Request(
+        f"{url.rstrip('/')}/{index}/_search?size=0",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "Authorization": f"Basic {token}"},
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return json.load(response)
+
+
+def es_distribution(url: str, index: str, after: str, before: str, width: float | None) -> dict:
+    """Requests, latency and first/last request per pod (and per slice) from Elasticsearch."""
+    query = {"bool": {"filter": [*DECIDE_FILTER, {"range": {"@timestamp": {"gte": after, "lt": before}}}]}}
+    latency = {
+        "pct": {"percentiles": {"field": "latency_ms", "percents": [50, 95, 99]}},
+        "max": {"max": {"field": "latency_ms"}},
+    }
+    pods = {"terms": {"field": POD_FIELD, "size": 100}}
+    body = {
+        "track_total_hits": True,
+        "query": query,
+        "aggs": {
+            **latency,
+            "pods": {
+                **pods,
+                "aggs": {
+                    **latency,
+                    "first": {"min": {"field": "@timestamp"}},
+                    "last": {"max": {"field": "@timestamp"}},
+                },
+            },
+        },
+    }
+    if width:
+        body["aggs"]["slices"] = {
+            "date_histogram": {"field": "@timestamp", "fixed_interval": f"{int(width)}s"},
+            "aggs": {"pods": pods},
+        }
+    aggs = es_search(url, index, body)["aggregations"]
+
+    def lat(a: dict, n: int) -> dict:
+        v = a["pct"]["values"]
+        return {
+            "requests": n,
+            "p50_ms": v["50.0"],
+            "p95_ms": v["95.0"],
+            "p99_ms": v["99.0"],
+            "max_ms": a["max"]["value"],
+        }
+
+    per_pod = {b["key"]: lat(b, b["doc_count"]) for b in aggs["pods"]["buckets"]}
+    first_last = {b["key"]: (b["first"]["value"] / 1000, b["last"]["value"] / 1000) for b in aggs["pods"]["buckets"]}
+    windows = None
+    if width:
+        windows = [
+            (b["key"] / 1000, {p["key"]: p["doc_count"] for p in b["pods"]["buckets"]})
+            for b in aggs["slices"]["buckets"]
+        ]
+    total = sum(s["requests"] for s in per_pod.values())
+    return {"per_pod": per_pod, "overall": lat(aggs, total), "first_last": first_last, "windows": windows}
 
 
 def kubectl_logs(namespace: str, selector: str, since: str | None, pods: list[str] | None) -> dict[str, list[str]]:
@@ -217,6 +330,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--from-dir", type=Path, help="read <pod>.log files instead of kubectl logs")
+    source.add_argument("--from-es", metavar="URL", help="count in Elasticsearch (needs --after and --before)")
+    parser.add_argument("--es-index", default="minotaur-*")
     parser.add_argument("--namespace", default="minotaur")
     parser.add_argument("--selector", default="app.kubernetes.io/name=minotaur")
     parser.add_argument("--since", help="kubectl logs --since (e.g. 10m)")
@@ -229,31 +344,37 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json-out", type=Path, help="also write the result as JSON")
     args = parser.parse_args(argv)
 
-    logs = (
-        dir_logs(args.from_dir, args.pods)
-        if args.from_dir
-        else kubectl_logs(args.namespace, args.selector, args.since, args.pods)
-    )
-    events = {pod: decide_events(lines, after=args.after, before=args.before) for pod, lines in logs.items()}
-    per_pod = {pod: [latency for _, latency in e] for pod, e in events.items()}
-    everything = [v for values in per_pod.values() for v in values]
-    if not everything:
+    if args.from_es:
+        if not (args.after and args.before):
+            parser.error("--from-es needs --after and --before")
+        es = es_distribution(args.from_es, args.es_index, args.after, args.before, args.intervals)
+        pod_stats, overall = es["per_pod"], es["overall"]
+        print(f"source: Elasticsearch {args.es_index}, {args.after} .. {args.before} (percentiles approximate)")
+    else:
+        logs = (
+            dir_logs(args.from_dir, args.pods)
+            if args.from_dir
+            else kubectl_logs(args.namespace, args.selector, args.since, args.pods)
+        )
+        events = {pod: decide_events(lines, after=args.after, before=args.before) for pod, lines in logs.items()}
+        per_pod = {pod: [latency for _, latency in e] for pod, e in events.items()}
+        pod_stats = {pod: stats(v) for pod, v in per_pod.items()}
+        overall = stats([v for values in per_pod.values() for v in values])
+    total = overall["requests"]
+    if not total:
         print("no POST /decide http_request events found", file=sys.stderr)
         return 2
 
-    verdict = balance(per_pod, args.tolerance, args.min_requests)
-    total = len(everything)
+    verdict = balance_counts({pod: st["requests"] for pod, st in pod_stats.items()}, args.tolerance, args.min_requests)
     print(f"{'pod':<40} {'requests':>8} {'share':>7} {'p50':>7} {'p95':>7} {'p99':>7} {'max':>8}")
-    for pod, values in sorted(per_pod.items()):
-        s = stats(values)
+    for pod, st in sorted(pod_stats.items()):
         print(
-            f"{pod:<40} {s['requests']:>8} {s['requests'] / total:>7.1%} {fmt(s['p50_ms']):>7} "
-            f"{fmt(s['p95_ms']):>7} {fmt(s['p99_ms']):>7} {fmt(s['max_ms']):>8}"
+            f"{pod:<40} {st['requests']:>8} {st['requests'] / total:>7.1%} {fmt(st['p50_ms']):>7} "
+            f"{fmt(st['p95_ms']):>7} {fmt(st['p99_ms']):>7} {fmt(st['max_ms']):>8}"
         )
-    s = stats(everything)
     print(
-        f"{'all pods':<40} {total:>8} {'':>7} {fmt(s['p50_ms']):>7} {fmt(s['p95_ms']):>7} "
-        f"{fmt(s['p99_ms']):>7} {fmt(s['max_ms']):>8}"
+        f"{'all pods':<40} {total:>8} {'':>7} {fmt(overall['p50_ms']):>7} {fmt(overall['p95_ms']):>7} "
+        f"{fmt(overall['p99_ms']):>7} {fmt(overall['max_ms']):>8}"
     )
     status = {True: "PASS", False: "FAIL", None: "N/A"}[verdict["passed"]]
     print(f"NFR-04 balance: {status}: {verdict['reason']}")
@@ -261,8 +382,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"not judged (< {args.min_requests} requests): {', '.join(verdict['skipped'])}")
     slices = None
     if args.intervals:
-        times = {pod: sorted(epoch(ts) for ts, _ in e if ts) for pod, e in events.items()}
-        slices = interval_balance(times, args.intervals, args.tolerance)
+        if args.from_es:
+            start = min(first for first, _ in es["first_last"].values())
+            slices = judge_slices(es["windows"], es["first_last"], args.intervals, start, args.tolerance)
+        else:
+            times = {pod: sorted(epoch(ts) for ts, _ in e if ts) for pod, e in events.items()}
+            slices = interval_balance(times, args.intervals, args.tolerance)
         status = {True: "PASS", False: "FAIL", None: "N/A"}[slices["passed"]]
         print(
             f"per {args.intervals:g} s slice: {status}: {slices['reason']}; "
@@ -270,19 +395,10 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if args.json_out:
-        args.json_out.write_text(
-            json.dumps(
-                {
-                    "per_pod": {pod: stats(v) for pod, v in per_pod.items()},
-                    "overall": s,
-                    "balance": verdict,
-                    "intervals": slices,
-                },
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
+        result = {"per_pod": pod_stats, "overall": overall, "balance": verdict, "intervals": slices}
+        if args.from_es:
+            result["first_last"] = es["first_last"]
+        args.json_out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return {True: 0, False: 1, None: 2}[verdict["passed"]]
 
 

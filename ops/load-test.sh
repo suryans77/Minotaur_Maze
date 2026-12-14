@@ -17,9 +17,10 @@
 #   4. plays the games from a container on the Minikube Docker network through
 #      the Ingress, as players reach the game (no port-forward bottleneck);
 #   5. keeps watching for 4 more minutes so the scale-down shows too;
-#   6. saves every minotaur pod's log and runs ops/request_distribution.py:
-#      requests per pod over the whole run (NFR-04, +-20 %, every pod judged),
-#      the same per 10 s slice, and decide latency p50/p95/p99/max.
+#   6. runs ops/request_distribution.py on Elasticsearch over the whole run:
+#      requests per pod (NFR-04, +-20 %, every pod judged), the same per 10 s
+#      slice, and decide latency p50/p95/p99/max. ELK must be up. The pods'
+#      own logs are saved and analysed too, for information.
 #
 # Outputs in ops/out/load-<time>/: before.txt, scaling.csv, bots.txt,
 # after.txt, logs/<pod>.log, distribution.txt, distribution.json.
@@ -30,7 +31,8 @@
 # reports measurements; it does not relax or tune any of them.
 #
 # Resource note (docs/PHASE5_GATE.md): Minikube is capped at 6 GB in a WSL VM
-# of about 7.4 GB. Stop ELK first unless the VM has been given more memory.
+# of about 7.4 GB. ELK must be up for the NFR-04 verdict. On 2026-12-14 the
+# full run (1,800 games) ran with ELK up, with about 2.5 GB still available.
 set -euo pipefail
 # shellcheck source=ops/lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -83,31 +85,39 @@ kill "$watcher" 2>/dev/null || true
 snapshot > "$out/after.txt"
 
 peak=$(awk -F, 'NR > 1 && $5 != "" && $5 > max { max = $5 } END { print max + 0 }' "$out/scaling.csv")
-# NFR-04 verdict: the whole run, every pod that served it (--min-requests 0:
-# a pod that got nothing is -100 %, not skipped). The 10 s slices show the
-# balancer at each moment, start-up and the end included. The steady window
-# (first sample at the peak replica count to the end of the games) is
-# reported for comparison with earlier runs.
-steady_from=$(awk -F, -v peak="$peak" 'NR > 1 && $5 == peak { print $1; exit }' "$out/scaling.csv")
+run_from=$(date -u -d "@$start" +%Y-%m-%dT%H:%M:%SZ)
+run_to=$(date -u -d "$bots_done 15 seconds" +%Y-%m-%dT%H:%M:%SZ)
 
+# NFR-04 verdict: the whole run, every pod that served it (--min-requests 0:
+# a pod that got nothing is -100 %, not skipped), counted in Elasticsearch,
+# the method the SRS names (the Kibana requests-per-pod panel). The pods'
+# own logs cannot judge a long run: the kubelet rotates each container log
+# at 10 MiB and kubectl logs returns only the latest file, which starts at a
+# different moment for each pod. The 10 s slices show the balancer at each
+# moment, start-up and the end included. The scale-down watch above also
+# gives Filebeat time to ship the last events.
 set +e
-echo "== whole run (NFR-04 verdict) ==" | tee "$out/distribution.txt"
-python3 "$(dirname "$0")/request_distribution.py" --from-dir "$out/logs" --min-requests 0 --intervals 10 \
-    --json-out "$out/distribution.json" | tee -a "$out/distribution.txt"
+echo "== whole run $run_from .. $run_to (NFR-04 verdict, Elasticsearch) ==" | tee "$out/distribution.txt"
+(
+    set -a
+    # shellcheck source=/dev/null
+    . "$(dirname "$0")/../.env"
+    set +a
+    python3 "$(dirname "$0")/request_distribution.py" --from-es "${ES_URL:-http://localhost:9200}" \
+        --after "$run_from" --before "$run_to" --min-requests 0 --intervals 10 \
+        --json-out "$out/distribution.json"
+) 2>&1 | tee -a "$out/distribution.txt"
 balance_status=${PIPESTATUS[0]}
-echo "== steady window $steady_from .. $bots_done (UTC, at $peak Ready pods; for comparison) ==" \
-    | tee -a "$out/distribution.txt"
-if [ -n "$steady_from" ] && [[ "$steady_from" < "$bots_done" ]]; then
-    python3 "$(dirname "$0")/request_distribution.py" --from-dir "$out/logs" --min-requests 0 \
-        --after "$steady_from" --before "$bots_done" \
-        --json-out "$out/distribution-steady.json" | tee -a "$out/distribution.txt"
-else
-    echo "no steady window: the HPA reached its peak ($peak pods) at ${steady_from:-never}," \
-        "after the games ended at $bots_done" | tee -a "$out/distribution.txt"
-fi
+echo "== the same from the pods' logs (for information; rotation cuts long runs) ==" | tee -a "$out/distribution.txt"
+python3 "$(dirname "$0")/request_distribution.py" --from-dir "$out/logs" --min-requests 0 --intervals 10 \
+    --json-out "$out/distribution-podlogs.json" | tee -a "$out/distribution.txt"
+for f in "$out"/logs/*.log; do
+    printf '%s: first logged request %s\n' "$(basename "$f" .log)" \
+        "$(grep -m1 -o '"ts":"[^"]*","event":"http_request"' "$f" | cut -d'"' -f4)"
+done | tee -a "$out/distribution.txt"
 set -e
 
 log "games: exit $bots_status (0 = all complete); load window ${peak_window}s"
-log "NFR-04 over the whole run: $(case $balance_status in 0) echo PASS ;; 1) echo FAIL ;; *) echo 'not judged' ;; esac)"
+log "NFR-04 over the whole run (Elasticsearch): $(case $balance_status in 0) echo PASS ;; 1) echo FAIL ;; *) echo 'not judged (is ELK up?)' ;; esac)"
 log "peak Ready minotaur pods: $peak (the Phase 5 gate needs >= 6)"
 log "evidence in $out"

@@ -7,6 +7,8 @@ import sys
 from datetime import UTC
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import request_distribution as rd
@@ -167,3 +169,53 @@ def test_main_prints_the_interval_view(tmp_path, capsys):
     assert rd.main(["--from-dir", str(tmp_path), "--intervals", "5"]) == 0
     out = capsys.readouterr().out
     assert "per 5 s slice: PASS" in out
+
+
+def test_es_mode_counts_slices_and_latency(monkeypatch, capsys):
+    t0 = 1_765_000_000_000  # ms
+
+    def lat():
+        return {"pct": {"values": {"50.0": 1.0, "95.0": 2.0, "99.0": 3.0}}, "max": {"value": 9.0}}
+
+    def pod(name, n, first, last):
+        return {"key": name, "doc_count": n, **lat(), "first": {"value": first}, "last": {"value": last}}
+
+    response = {
+        "aggregations": {
+            **lat(),
+            # "late" joined 30 s into a 60 s run: its total is lower, every slice is even.
+            "pods": {"buckets": [pod("a", 600, t0, t0 + 60_000), pod("late", 300, t0 + 30_000, t0 + 60_000)]},
+            "slices": {
+                "buckets": [
+                    {
+                        "key": t0 + k * 10_000,
+                        "pods": {
+                            "buckets": [{"key": "a", "doc_count": 100}]
+                            + ([{"key": "late", "doc_count": 100}] if k >= 3 else [])
+                        },
+                    }
+                    for k in range(6)
+                ]
+            },
+        }
+    }
+    seen = {}
+
+    def fake_search(url, index, body):
+        seen["body"] = body
+        return response
+
+    monkeypatch.setattr(rd, "es_search", fake_search)
+    code = rd.main(
+        ["--from-es", "http://es:9200", "--after", "A", "--before", "B", "--min-requests", "0", "--intervals", "10"]
+    )
+    out = capsys.readouterr().out
+    assert code == 1  # totals 600 vs 300: +33.3 % of the mean
+    assert "NFR-04 balance: FAIL" in out and "+33.3%" in out
+    assert "per 10 s slice: PASS" in out
+    assert seen["body"]["query"]["bool"]["filter"][-1] == {"range": {"@timestamp": {"gte": "A", "lt": "B"}}}
+
+
+def test_es_mode_needs_a_window():
+    with pytest.raises(SystemExit):
+        rd.main(["--from-es", "http://es:9200"])
