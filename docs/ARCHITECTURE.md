@@ -58,7 +58,7 @@ flowchart TB
     subgraph ns["namespace minotaur"]
       D1[Deployment frontend<br/>replicas 2, PDB minAvailable 1]
       D2[Deployment game<br/>replicas 2, PDB 1<br/>preStop drain, grace 60 s]
-      D3[Deployment minotaur<br/>HPA 2-10 at 35% CPU, PDB 1<br/>startup/readiness /health<br/>req 50m/96Mi, lim 500m/192Mi]
+      D3[Deployment minotaur<br/>HPA 2-10 at 35% CPU, PDB 1<br/>startup/readiness /health<br/>req 50m/96Mi, lim 1000m/192Mi]
       D4[Deployment game-datagen<br/>replicas 0]
       S1((Service frontend))
       S2((Service game))

@@ -335,8 +335,10 @@ EOF
                     [ "$code" -le 1 ] || exit "$code"   # 2: could not run at all
                     echo "quality / fun gates exit code: $code (the verdict decides)"
                 '''
-                // FR-M-12: the candidate image, under the minotaur pod's limits
-                // (k8s/minotaur.yaml), loaded like its share of 40 games.
+                // FR-M-12: the candidate image at 0.5 CPU and the pod's memory
+                // limit, loaded like its share of 40 games. The pod's CPU limit
+                // is 1000m since 2026-12-14 (k8s/minotaur.yaml); the gate keeps
+                // the stricter 0.5 CPU it has always used.
                 sh '''
                     set -eu
                     rm -f minotaur/model/model.txt minotaur/model/metadata.json

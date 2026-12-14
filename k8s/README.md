@@ -66,7 +66,7 @@ kubectl -n minotaur scale deployment/game-datagen --replicas=0   # and always th
   | Pod | Requests | Limits |
   |---|---|---|
   | game | 100m CPU, 128Mi | 500m CPU, 256Mi |
-  | minotaur | 50m CPU, 96Mi | 500m CPU, 192Mi |
+  | minotaur | 50m CPU, 96Mi | 1000m CPU, 192Mi |
   | filebeat | 50m CPU, 100Mi | 200m CPU, 200Mi |
 
   The CPU request is what the HPA's 35 % refers to. The latency gate
