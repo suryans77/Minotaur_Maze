@@ -1,0 +1,51 @@
+# NFR-04: decisions balanced per request, not per connection (Phase 5).
+#
+# The game server keeps HTTP keep-alive connections to the minotaur service,
+# and kube-proxy balances connections, not requests. Pods the HPA adds after
+# those connections exist would get almost no decisions. So the game reaches
+# minotaur through ingress-nginx instead, which balances every request round
+# robin over the Ready minotaur pods and follows their endpoints as the HPA
+# adds and removes pods. Measured with the unchanged game client
+# (docs/PHASE5_GATE.md): per connection, up to +291 % after a scale-up; per
+# request, within 0.1 %.
+#
+#   game --http://ingress-nginx-controller.ingress-nginx.svc.cluster.local-->
+#        ingress-nginx controller --this Ingress--> minotaur pods (per request)
+#
+# The game calls the controller's own Service by its cluster DNS name
+# (k8s/game.yaml, MINOTAUR_URL), and the request's Host header, that same
+# name, selects this rule. An earlier version reached the controller through
+# an ExternalName Service, which Trivy flags (AVD-KSV-0108: an ExternalName
+# can redirect in-cluster traffic to any DNS name). This version needs no
+# extra Service.
+#
+# Only requests that carry this Host match, so the public routes in
+# ingress.yaml (no host) are unchanged. The minotaur Service itself stays
+# (Jenkinsfile.model verifies through http://minotaur/health).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: minotaur-decide
+  namespace: minotaur
+  labels:
+    app.kubernetes.io/name: minotaur
+    app.kubernetes.io/part-of: minotaur-maze
+  annotations:
+    nginx.ingress.kubernetes.io/load-balance: round_robin
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: ingress-nginx-controller.ingress-nginx.svc.cluster.local
+      http: &decide
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: minotaur
+                port:
+                  name: http
+    # Transition only: game pods started before this change still call
+    # http://minotaur-lb. Removed once they are replaced.
+    - host: minotaur-lb
+      http: *decide

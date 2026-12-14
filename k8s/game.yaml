@@ -54,9 +54,10 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             # The minotaur pods through ingress-nginx (load balancer 2, SRS
-            # Appendix D), balanced per request: see minotaur-lb.yaml (NFR-04).
+            # Appendix D), balanced per request: see minotaur-decide.yaml
+            # (NFR-04). The Host header this sends selects that Ingress rule.
             - name: MINOTAUR_URL
-              value: http://minotaur-lb
+              value: http://ingress-nginx-controller.ingress-nginx.svc.cluster.local
             # preStop waits at most this long, leaving time for SIGTERM handling.
             - name: DRAIN_TIMEOUT_SECONDS
               value: "55"
