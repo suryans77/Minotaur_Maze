@@ -60,6 +60,37 @@ def notifyResult(String summaryFile) {
     }
 }
 
+// End-of-build email to NOTIFY_EMAIL, whatever the result. Best effort: a
+// mail problem is logged and never changes the build result.
+def emailResult(String summaryFile) {
+    def result = currentBuild.currentResult
+    def summary = fileExists(summaryFile) ? readFile(summaryFile).trim() : '(no summary)'
+    def commit = env.GIT_COMMIT ?: 'unknown'
+    if (commit.length() > 12) {
+        commit = commit.substring(0, 12)
+    }
+    try {
+        emailext(
+            to: env.NOTIFY_EMAIL,
+            subject: "[Jenkins] ${env.JOB_NAME} #${env.BUILD_NUMBER}: ${result}",
+            mimeType: 'text/plain',
+            body: """Build ${env.JOB_NAME} #${env.BUILD_NUMBER} finished: ${result}
+Duration: ${currentBuild.durationString.replace(' and counting', '')}
+Commit: ${commit}
+
+${summary}
+
+Console: ${env.BUILD_URL}console
+""",
+            attachLog: result != 'SUCCESS',
+            compressLog: true
+        )
+        echo "Build email sent to ${env.NOTIFY_EMAIL}"
+    } catch (err) {
+        echo "Build email not sent: ${err}"
+    }
+}
+
 pipeline {
     agent any
 
@@ -99,6 +130,10 @@ pipeline {
         APP_URL = 'http://localhost:8081/'
         // Logstash HTTP input for pipeline events (docker-compose.elk.yml, SRS §8.1).
         LOGSTASH_HTTP_URL = 'http://127.0.0.1:8095/'
+        // Who gets the end-of-build email (emailResult). Sent through the
+        // Email Extension plugin's SMTP account (Gmail, credential gmail-creds),
+        // configured in Manage Jenkins > System, not here.
+        NOTIFY_EMAIL = 'suryansdash005@gmail.com'
 
         // docker-compose.yml, run as a throwaway project per build.
         CI_PROJECT = "minotaur-ci-${env.BUILD_NUMBER}"
@@ -471,6 +506,7 @@ pipeline {
                     '''
                 }
                 notifyResult('notify/summary.txt')
+                emailResult('notify/summary.txt')
                 archiveArtifacts artifacts: 'notify/**', allowEmptyArchive: true
             }
         }
