@@ -8,6 +8,7 @@
 # file has changed, which the rule records in a `spec:<sha1>` tag.
 
 - name: Wait for Kibana alerting
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.uri:
     url: "{{ elk_kibana_url }}/api/alerting/_health"
     url_username: "{{ elk_user }}"
@@ -33,6 +34,7 @@
     elk_connectors: "{{ lookup('ansible.builtin.file', elk_alerts_dir ~ '/connectors.json') | from_json }}"
 
 - name: Read the live connectors
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.uri:
     url: "{{ elk_kibana_url }}/api/actions/connector/{{ item.id }}"
     url_username: "{{ elk_user }}"
@@ -106,6 +108,7 @@
     label: "{{ item.path | basename }}"
 
 - name: Read the live rules
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.uri:
     url: "{{ elk_kibana_url }}/api/alerting/rule/{{ item.id }}"
     url_username: "{{ elk_user }}"

@@ -2,6 +2,7 @@
 # (you, or jenkins in the pipeline). Reuses Docker Desktop; installs nothing.
 
 - name: Ask the Docker engine for its version and OS
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.command:
     argv:
       - docker

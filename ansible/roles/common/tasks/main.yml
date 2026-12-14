@@ -12,6 +12,7 @@
     quiet: true
 
 - name: Required commands are on the PATH
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.shell: command -v {{ item | quote }}
   loop: "{{ common_required_commands }}"
   changed_when: false

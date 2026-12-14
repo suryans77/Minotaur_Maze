@@ -13,6 +13,7 @@
   tags: [minikube]
   block:
     - name: Read Minikube status
+      check_mode: false  # read-only: also runs under --check
       ansible.builtin.command:
         argv: ["{{ minikube_bin }}", status, --output, json]
       changed_when: false
@@ -31,6 +32,7 @@
         quiet: true
 
     - name: Read Minikube addons
+      check_mode: false  # read-only: also runs under --check
       ansible.builtin.command:
         argv: ["{{ minikube_bin }}", addons, list, --output, json]
       changed_when: false
@@ -44,6 +46,7 @@
       changed_when: true
 
     - name: Wait for the ingress controller
+      check_mode: false  # read-only: also runs under --check
       ansible.builtin.command:
         argv:
           - "{{ kubectl_bin }}"
@@ -140,6 +143,7 @@
       changed_when: true
 
     - name: Wait for Filebeat
+      check_mode: false  # read-only: also runs under --check
       ansible.builtin.command:
         argv:
           - "{{ kubectl_bin }}"

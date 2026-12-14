@@ -3,6 +3,7 @@
 # updates the same dashboards in place and never creates duplicates.
 
 - name: Wait for Kibana
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.uri:
     url: "{{ elk_kibana_url }}/api/status"
     url_username: "{{ elk_user }}"
@@ -57,3 +58,5 @@
   loop: "{{ elk_import.results }}"
   loop_control:
     label: "{{ item.item.path | basename }}"
+  # Under --check the import is skipped, so there is nothing to report.
+  when: not ansible_check_mode

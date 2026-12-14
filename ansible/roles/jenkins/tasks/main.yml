@@ -2,6 +2,7 @@
 # the two opt-in parts follow. Idempotent: a second run reports changed=0.
 
 - name: Read the Jenkins service state
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.command:
     argv: [systemctl, show, "{{ jenkins_service }}", -p, ActiveState, -p, UnitFileState]
   register: jenkins_state
@@ -16,6 +17,7 @@
     quiet: true
 
 - name: Jenkins answers HTTP
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.uri:
     url: "{{ jenkins_url }}/login"
     status_code: [200, 403]
@@ -25,6 +27,7 @@
   until: jenkins_http is succeeded
 
 - name: Read the jenkins user's groups
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.command:
     argv: [id, -nG, "{{ jenkins_user }}"]
   register: jenkins_groups
@@ -37,6 +40,7 @@
     quiet: true
 
 - name: Find the commands the pipelines call
+  check_mode: false  # read-only: also runs under --check
   # `command -v` is a shell builtin, so this needs the shell.
   ansible.builtin.shell: command -v {{ item | quote }}  # noqa: command-instead-of-shell
   loop: "{{ jenkins_required_commands }}"
@@ -56,6 +60,7 @@
     quiet: true
 
 - name: Read the ngrok service state
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.command:
     argv: [systemctl, show, "{{ jenkins_ngrok_service }}", -p, ActiveState, -p, UnitFileState, -p, Restart]
   register: jenkins_ngrok_state
@@ -138,6 +143,7 @@
       no_log: true
 
     - name: Look up each job
+      check_mode: false  # read-only: also runs under --check
       ansible.builtin.uri:
         url: "{{ jenkins_url }}/job/{{ item.name }}/api/json"
         url_username: "{{ vault_jenkins_user }}"

@@ -2,6 +2,7 @@
 # that existed before them. Nothing is ever deleted or reindexed here.
 
 - name: Wait for Elasticsearch
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.uri:
     url: "{{ elk_es_url }}/_cluster/health?wait_for_status=yellow&timeout=10s"
     url_username: "{{ elk_user }}"
@@ -15,6 +16,7 @@
 # --- lifecycle policy -----------------------------------------------------------------
 
 - name: Read the lifecycle policy
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.uri:
     url: "{{ elk_es_url }}/_ilm/policy/{{ elk_ilm_policy }}"
     url_username: "{{ elk_user }}"
@@ -43,6 +45,7 @@
 # --- templates --------------------------------------------------------------------------
 
 - name: Read the component templates
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.uri:
     url: "{{ elk_es_url }}/_component_template/{{ item }}"
     url_username: "{{ elk_user }}"
@@ -70,6 +73,7 @@
   changed_when: true
 
 - name: Read the index templates
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.uri:
     url: "{{ elk_es_url }}/_index_template/{{ item }}"
     url_username: "{{ elk_user }}"
@@ -99,6 +103,7 @@
 # --- indices created before the templates -------------------------------------------------
 
 - name: Read the lifecycle settings of the existing event indices
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.uri:
     url: >-
       {{ elk_es_url }}/{{ elk_event_indices }}/_settings/index.lifecycle.*,index.number_of_replicas?flat_settings=true&allow_no_indices=true
@@ -131,6 +136,7 @@
   changed_when: true
 
 - name: Read the mappings of the existing event indices
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.uri:
     url: "{{ elk_es_url }}/{{ elk_event_indices }}/_mapping?allow_no_indices=true"
     url_username: "{{ elk_user }}"
@@ -163,6 +169,7 @@
   changed_when: true
 
 - name: Check every event index is managed by the policy
+  check_mode: false  # read-only: also runs under --check
   ansible.builtin.uri:
     url: "{{ elk_es_url }}/{{ elk_event_indices }}/_ilm/explain?allow_no_indices=true"
     url_username: "{{ elk_user }}"
