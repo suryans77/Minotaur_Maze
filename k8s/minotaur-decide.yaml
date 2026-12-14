@@ -36,7 +36,7 @@ spec:
   ingressClassName: nginx
   rules:
     - host: ingress-nginx-controller.ingress-nginx.svc.cluster.local
-      http: &decide
+      http:
         paths:
           - path: /
             pathType: Prefix
@@ -45,7 +45,3 @@ spec:
                 name: minotaur
                 port:
                   name: http
-    # Transition only: game pods started before this change still call
-    # http://minotaur-lb. Removed once they are replaced.
-    - host: minotaur-lb
-      http: *decide
